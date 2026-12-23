@@ -44,7 +44,7 @@
   </div>
   <p class="note">This page is my write-up of how the game is designed and tested. The code is on <a href="https://github.com/daviesluo/decision-fc">GitHub</a>.</p>
   <div class="shot-hero">
-    <img src="assets/img/hero.webp" width="2191" height="1520" alt="Three screens from the game: the start screen with its pace picker, a training card that prints 70% and 30% odds, and a career table beside a boot-deal offer that prints 60% and 40% odds">
+    <img src="assets/img/hero.webp" width="2191" height="1520" alt="Three screens from the game: the start screen with its pace picker, a workload card that prints 60% and 40% odds, and twelve seasons of a career above a free-kick card that prints 55% and 45%">
   </div>
 </div>
 
@@ -54,21 +54,21 @@
     <h2>What you decide</h2>
     <div class="text">
       <p>Decisions come one card at a time, each with two or three options: which academy to join, which club to sign for, whether to go out on loan for a season, whether to take a gamble. A club offer trades wage against playing time and the club's standing. A gamble prints its odds on the card.</p>
-      <p>Between cards the game plays the season: appearances, goals, injuries, trophies, wages and market value. A career takes about 4, 6 or 11 minutes, depending on the pace you pick. There are three leaderboards, for achievements, career earnings and peak market value, and a daily challenge in which everyone plays the same world and is ranked on its own board.</p>
+      <p>Between cards the game plays the season: appearances, goals, injuries, trophies, wages and market value. A career takes about 4, 6 or 11 minutes, depending on the pace you pick. There are three leaderboards, for achievements, career earnings and peak market value, and a daily challenge in which everyone plays the same world. The daily has its own board, and only the first career you finish that day is ranked.</p>
     </div>
     <div class="shots">
       <figure><img src="assets/img/1-start.webp" width="600" height="1304" loading="lazy" alt="Start screen with Quick, Standard and Deep paces"><figcaption>Pick a pace</figcaption></figure>
       <figure><img src="assets/img/2-identity.webp" width="600" height="1304" loading="lazy" alt="Player builder: name, number, nationality, position and player type"><figcaption>Build your player</figcaption></figure>
       <figure><img src="assets/img/4-offer.webp" width="600" height="1304" loading="lazy" alt="A contract renewal against two transfer offers, each with wage, length and bonus"><figcaption>Choose between offers</figcaption></figure>
-      <figure><img src="assets/img/5-odds.webp" width="600" height="1304" loading="lazy" alt="Extra training card: 70% chance of +3 ability, 30% chance of −2"><figcaption>The odds are on the card</figcaption></figure>
-      <figure><img src="assets/img/6-career.webp" width="600" height="1304" loading="lazy" alt="Ten seasons in a career table, with a boot-deal gamble at 60% and 40%"><figcaption>The career so far</figcaption></figure>
+      <figure><img src="assets/img/5-odds.webp" width="600" height="1304" loading="lazy" alt="Workload card: 60% chance of +1 ability, 40% chance of −1 and less playing time"><figcaption>The odds are on the card</figcaption></figure>
+      <figure><img src="assets/img/6-career.webp" width="600" height="1304" loading="lazy" alt="Twelve seasons in a career table, with a free-kick gamble at 55% and 45%"><figcaption>The career so far</figcaption></figure>
     </div>
     <div class="text" style="margin-top: 40px">
       <p class="dim">Every card, rule and ending is written in both languages.</p>
     </div>
     <div class="pair">
-      <img src="assets/img/zh-5-odds.webp" width="600" height="1304" loading="lazy" alt="A training card in Chinese with 70% and 30% odds">
-      <img src="assets/img/zh-6-career.webp" width="600" height="1304" loading="lazy" alt="A career table in Chinese with a 60% and 40% boot-deal gamble">
+      <img src="assets/img/zh-5-odds.webp" width="600" height="1304" loading="lazy" alt="A hard-tackle card in Chinese with 55% and 45% odds">
+      <img src="assets/img/zh-6-career.webp" width="600" height="1304" loading="lazy" alt="A career table in Chinese above a transfer window with three offers">
     </div>
   </div>
 </section>
@@ -85,7 +85,7 @@
       <li><strong>Every downside in plain view.</strong> Each option prints its odds, its concrete effect, the reason behind every downside and what it costs in money. The build fails on any downside that does not give its reason, in either language.</li>
       <li><strong>Every card is a real decision.</strong> An option with only upside is not a choice, and neither is one with only risk. A script prices every option in the deck. A transfer window drops an offer that another beats on the club's standing, the role and the wage at once, unless that would leave the card short. Cards carrying such an offer fell from 30% to 15%.</li>
       <li><strong>One screen, plain words.</strong> Nothing scrolls. The cards sit at the bottom, where your thumb is, and the career sits at the top. The text says things the way a person would, one point to a sentence.</li>
-      <li><strong>Pace should change the length and nothing else.</strong> Quick deals a card every two seasons, Standard one a season and Deep two. Each card's effect is scaled to the rate, so a +4 counts for less on Deep. It is close but not exact. Deep still ends about 1.4 points ahead of Standard on peak ability, and 12% ahead on the median achievements score.</li>
+      <li><strong>Pace should change the length and nothing else.</strong> Quick deals a card every two seasons, Standard one a season and Deep two. Each card's effect is scaled to the rate, so a +4 counts for less on Deep. It is close but not exact. Deep ends 0.6 points ahead of Standard on average peak ability and level with it on the median achievements score, but 18% ahead on career earnings.</li>
       <li><strong>Ability decides where you stand.</strong> A good season or a lucky card can lift you one rung above what your ability has earned, and no further.</li>
     </ol>
   </div>
@@ -98,8 +98,8 @@
     <div class="text">
       <p>The game is built around one question: sign for the bigger club, or go where you will play. Your role in the squad, six rungs from fringe player to star, decides how often you play, and your ability decides the role. Every manager plays one of six styles: high press, possession, counter-attack, deep defence, wing play or free to roam. How well your attributes suit his style is worth up to two rating points, either way, when your role is decided, which is often the difference between starting and sitting on the bench.</p>
       <p>The offer card names each manager's style but does not say whether it suits you. That is on purpose. Reading it is the player's call, and How to Play explains what each style asks for. In return, every transfer window has at least one option whose football suits you.</p>
-      <p>In September a test that plays the same 400 starting worlds five ways found that always signing for the biggest club beat reading the role, so the main decision had a textbook answer. Two rules caused it, and neither is how football works. A trophy counted the same for a fringe player as for the captain who played every game. And a sixteen-year-old on a giant's bench developed as fast as one playing every week somewhere smaller. Now a trophy is worth more to the player who played for it, and not playing slows your development at every age. Going as high as you can while still playing now beats always signing for the biggest club on all three leaderboards: 1,991 to 1,959 on the median achievements score, €118.6M to €103.2M in earnings and €41.0M to €40.0M in peak market value.</p>
-      <p class="dim">The fix has a price. Fewer careers now peak at 90 or above, 5.0% instead of 6.5%, because a player on the bench no longer develops for free.</p>
+      <p>In September a test that plays the same 400 starting worlds five ways found that always signing for the biggest club beat reading the role, so the main decision had a textbook answer. Two rules caused it, and neither is how football works. A trophy counted the same for a fringe player as for the captain who played every game. And a sixteen-year-old on a giant's bench developed as fast as one playing every week somewhere smaller. Now a trophy is worth more to the player who played for it, and not playing slows your development at every age. Going as high as you can while still playing now beats always signing for the biggest club on all three leaderboards: 1,756 to 1,538 on the median achievements score, €88.9M to €74.4M in earnings and €26.0M to €21.0M in peak market value.</p>
+      <p class="dim">The fix had a price. A player on the bench no longer develops for free, so careers that peak at 90 or above fell from 6.5% to 5.0%. In December I repriced the event cards, and the figure is 6.5% again.</p>
     </div>
   </div>
 </section>
@@ -173,28 +173,28 @@
 
       <div class="card">
         <h3>Skill against luck</h3>
-        <p>I did not want a luck game, so I asked how the game made choices count and what the data showed. The answer is a test that plays five fixed strategies on the same 1,600 starting worlds. Choice is the gap between the best and the worst strategy on the same world, at its median across worlds. Luck is the spread of one strategy across worlds, from the 10th to the 90th percentile. On the achievements score that is 1,339 points against 3,182, so choice is about 30% of the range a player sees. The best strategy beats random play on 70% of worlds, and the build fails if choice drops below 22%.</p>
+        <p>I did not want a luck game, so I asked how the game made choices count and what the data showed. The answer is a test that plays five fixed strategies on the same 1,600 starting worlds. Choice is the gap between the best and the worst strategy on the same world, at its median across worlds. Luck is the spread of one strategy across worlds, from the 10th to the 90th percentile. On the achievements score that is 1,374 points against 3,189, so choice is about 30% of the range a player sees. The best strategy beats random play on 60% of worlds, and the build fails if choice drops below 22%.</p>
         <p>A review I commissioned set 40% as the target. It reads 30%. Getting further would mean punishing bad decisions much harder or making careers more alike.</p>
       </div>
 
       <div class="card wide">
         <h3>Every option does what it says</h3>
         <p>A player found a bug that no test had caught. On the card at the end of a loan, which then had four options, three did not do what they said. Choosing Lyon, twice, sent the footballer straight back to his old club. Nothing crashed and every option was well formed. No test covered that branch, because nobody had thought to write one.</p>
-        <p>So this check does not depend on anyone thinking of the case. On every push, every option of every card in 83 simulated careers is applied to a copy of the career. An option that names a club has to put you there, and one that prints a wage or a contract length has to deliver at least that. A second sweep of 250 careers checks that every card has two or three different options and every transfer window has a club to join. The latest run applied 6,552 options and checked 8,625 cards, and all passed.</p>
+        <p>So this check does not depend on anyone thinking of the case. On every push, every option of every card in 83 simulated careers is applied to a copy of the career. An option that names a club has to put you there, and one that prints a wage or a contract length has to deliver at least that. A second sweep of 250 careers checks that every card has two or three different options and every transfer window has a club to join. The latest run applied 6,549 options and checked 8,615 cards, and all passed.</p>
       </div>
 
       <div class="card wide">
         <h3>The numbers I hold it to</h3>
-        <p>Most of these came from playing it. Ratings once peaked too low for a player to reach a big club, players peaked at 26, and a 34-year-old rated 82 retired out of nowhere. Each became a target. The figures come from 20,000 simulated careers played with random choices. The build checks the ratings and the retirement age on every push, and the peak age is measured but not yet checked. One target is missed, and the table says so.</p>
+        <p>Most of these came from playing it. Ratings once peaked too low for a player to reach a big club, players peaked at 26, and a 34-year-old rated 82 retired out of nowhere. Each became a target. The figures come from 20,000 simulated careers played with random choices, except the endings nobody reaches, which are counted over 5,000 careers where half the players stay at a club whenever they can. The build checks the ratings and the retirement age on every push, and the peak age is measured but not yet checked. One target is missed, and the table says so.</p>
         <table class="table">
           <thead><tr><th>Check</th><th class="num">Target</th><th class="num">Now</th></tr></thead>
           <tbody>
-            <tr><td>Median peak rating</td><td class="num">79 to 83</td><td class="num ok">81</td></tr>
-            <tr><td>Careers that peak at 90 or above</td><td class="num">3% to 8%</td><td class="num ok">5.0%</td></tr>
+            <tr><td>Median peak rating</td><td class="num">79 to 83</td><td class="num ok">80</td></tr>
+            <tr><td>Careers that peak at 90 or above</td><td class="num">3% to 8%</td><td class="num ok">6.5%</td></tr>
             <tr><td>Median age at peak</td><td class="num">26 to 30</td><td class="num ok">28</td></tr>
             <tr><td>Retirement age</td><td class="num">35 or later</td><td class="num ok">earliest 35, median 37</td></tr>
             <tr><td>Endings no career can reach</td><td class="num">none</td><td class="num ok">0 of 25</td></tr>
-            <tr><td>The two most common endings, together</td><td class="num">30% at most</td><td class="num miss">33.8%</td></tr>
+            <tr><td>The two most common endings, together</td><td class="num">30% at most</td><td class="num miss">34.9%</td></tr>
           </tbody>
         </table>
       </div>
@@ -202,7 +202,7 @@
       <div class="card">
         <h3>A fair start</h3>
         <p>Whatever you pick at the start, the comparison at the end should be fair. Positions were the hard part. At first a striker scored twice what a centre-back did on the same starting worlds, because goals earned points and tackles did not. Now each position's output is scored against what a typical career in that shirt produces.</p>
-        <p>The best position's median score was once 101% above the worst's. It is 37% on the 250 careers a position the build plays (46% on 1,000), and the build fails above 60%. Some of what is left is football, because goals win most of the awards. Some is my call. I cut Defender and Playmaker of the Season, so a holding midfielder or a defender has no award of his own.</p>
+        <p>The best position's median score was once 101% above the worst's. It is 26% now, both on the 250 careers a position the build plays and on 1,000, and the build fails above 60%. Some of what is left is football, because goals win most of the awards. Some is my call. I cut Defender and Playmaker of the Season, so a holding midfielder or a defender has no award of his own.</p>
       </div>
 
       <div class="card">
