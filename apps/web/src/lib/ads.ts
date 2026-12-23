@@ -150,18 +150,23 @@ export function recordReplay(now = new Date()): void {
 /**
  * What a real ad network has to supply.
  *
- * Nothing here is wired to one yet. The countdown, the skip, the ladder and the
- * reward are all real and complete; the *creative* is the game's own house
- * promo until a network is signed. Keeping the seam explicit means adding
- * AdSense/AdMob for the web build, and a Chinese network for the WeChat build,
- * is one implementation of this interface rather than a rewrite of the flow.
+ * One is registered on the live domain (`ad-adsense.ts`) and none anywhere else,
+ * and where there is none a replay simply starts: a wait that shows nobody an ad
+ * earns nothing and costs a player. Keeping the seam explicit means a Chinese
+ * network for a WeChat build is one implementation of this interface rather than
+ * a rewrite of the flow.
  *
- * `show` resolves when the creative has finished or been skipped, and rejects
- * if it could not be shown at all — which the caller treats as "grant anyway".
+ * `plan.seconds` is what the ladder asks for. A network that lets the game
+ * choose the length is given it; Google's does not, and runs its own.
+ *
+ * `show` resolves when the ad has finished or been closed, and rejects if it
+ * could not be shown at all — which the caller treats as "grant anyway". It
+ * calls `onStart` the moment there is something to watch, because until then the
+ * player is looking at a waiting screen and should not be kept there long.
  */
 export interface AdProvider {
   readonly id: string;
-  show(plan: AdPlan): Promise<void>;
+  show(plan: AdPlan, onStart: () => void): Promise<void>;
 }
 
 let provider: AdProvider | null = null;

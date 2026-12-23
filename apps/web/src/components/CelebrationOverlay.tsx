@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { AwardId, TrophyId } from '@bg/engine';
 import { useI18n } from '../lib/i18n';
 import { useSettings } from '../lib/settings';
@@ -9,6 +9,49 @@ import { asset } from '../lib/assets';
 const PARTICLE_COLORS = ['#facc15', '#fb923c', '#f8fafc', '#38bdf8'];
 
 /**
+ * The full-screen moment both overlays are.
+ *
+ * The backdrop is dark enough that nothing behind it can be read. At a quarter
+ * black the career table and the next card stayed legible under the cup, two
+ * layers of text on top of each other. The button is the whole screen, so a tap
+ * anywhere moves on, and it takes the focus so that a keyboard and a screen
+ * reader both start there.
+ */
+function Moment({
+  label,
+  kind,
+  onDone,
+  children,
+}: {
+  label: string;
+  kind: 'celebration' | 'relegation';
+  onDone: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      /* Named so a harness can tell that the screen is mid-celebration: a still
+         taken now is of the cup and not of the game. */
+      data-moment={kind}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-turf-950/85 backdrop-blur-[2px]"
+    >
+      <button
+        autoFocus
+        data-moment-dismiss
+        onClick={onDone}
+        aria-label={t('common.continue')}
+        className="absolute inset-0 outline-none"
+      />
+      <div className="pointer-events-none relative flex flex-col items-center">{children}</div>
+    </div>
+  );
+}
+
+/**
  * The silverware moment: a burst of particles behind the trophy — 18 of them,
  * at 20° steps — up for under two seconds, dismissable with a tap. That beat is
  * half of why winning feels like winning.
@@ -17,6 +60,7 @@ export function CelebrationOverlay({
   trophies,
   awards = [],
   clubId,
+  leagueId = null,
   countryId,
   onDone,
 }: {
@@ -25,6 +69,8 @@ export function CelebrationOverlay({
   awards?: AwardId[];
   /** Where it was won — the cup that was lifted has a real name. */
   clubId: string | null;
+  /** The division it was won in. Clubs move, and the league trophy with them. */
+  leagueId?: string | null;
   countryId: string | null;
   onDone: () => void;
 }) {
@@ -46,17 +92,13 @@ export function CelebrationOverlay({
     return () => window.clearTimeout(id);
   }, [onDone, reducedMotion]);
 
+  const names = [
+    ...[...new Set(awards)].map((award) => t(`awards.${award}`)),
+    ...[...new Set(trophies)].map((trophy) => trophyName(trophy, t, { clubId, countryId })),
+  ];
+
   return (
-    <button
-      onClick={onDone}
-      aria-label="dismiss"
-      /* Named so a harness can tell that the screen is mid-celebration.
-         It blurs everything behind it, which is right for the moment and
-         useless in a still — the store screenshots caught one and shipped
-         a blurred career table behind a golden boot. */
-      data-celebration
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/25 backdrop-blur-[1px]"
-    >
+    <Moment kind="celebration" label={names.join(', ')} onDone={onDone}>
       <div className="relative flex items-center justify-center">
         <div className="absolute h-28 w-28 rounded-full bg-gold/20 blur-xl" />
         {(reducedMotion ? [] : Array.from({ length: 18 }, (_, i) => i)).map((i) => (
@@ -77,7 +119,7 @@ export function CelebrationOverlay({
             the batch is the one the burst is celebrating. */}
         <span className={`${reducedMotion ? '' : 'animate-pop'} drop-shadow-[0_4px_16px_rgba(250,204,21,0.5)]`}>
           {trophies[0] ? (
-            <Trophy trophy={trophies[0]} clubId={clubId} countryId={countryId} size={72} />
+            <Trophy trophy={trophies[0]} clubId={clubId} countryId={countryId} leagueId={leagueId} size={72} />
           ) : awards[0] && AWARD_ART[awards[0]] ? (
             <img src={asset(`trophies/${AWARD_ART[awards[0]]}`)} alt="" className="h-[72px] w-[72px] object-contain" />
           ) : (
@@ -89,7 +131,7 @@ export function CelebrationOverlay({
         {[...new Set(awards)].map((award) => (
           <span
             key={award}
-            className="display flex items-center gap-1.5 rounded-full bg-gold/15 px-3 py-1 text-[13px] font-bold uppercase tracking-wide text-gold"
+            className="display flex items-center gap-1.5 rounded-full bg-gold/15 px-3 py-1 text-body font-bold uppercase tracking-wide text-gold"
           >
             {AWARD_ART[award] ? (
               <img src={asset(`trophies/${AWARD_ART[award]}`)} alt="" className="h-[14px] w-[14px] object-contain" />
@@ -102,14 +144,14 @@ export function CelebrationOverlay({
         {[...new Set(trophies)].map((trophy) => (
           <span
             key={trophy}
-            className="display flex items-center gap-1.5 rounded-full bg-gold/15 px-3 py-1 text-[13px] font-bold uppercase tracking-wide text-gold"
+            className="display flex items-center gap-1.5 rounded-full bg-gold/15 px-3 py-1 text-body font-bold uppercase tracking-wide text-gold"
           >
-            <Trophy trophy={trophy} clubId={clubId} countryId={countryId} size={14} />
+            <Trophy trophy={trophy} clubId={clubId} countryId={countryId} leagueId={leagueId} size={14} />
             {trophyName(trophy, t, { clubId, countryId })}
           </span>
         ))}
       </div>
-    </button>
+    </Moment>
   );
 }
 
@@ -125,9 +167,7 @@ const DROP_COLORS = ['#f87171', '#ef4444', '#fca5a5', '#7f1d1d'];
  * badly in a way the player had a hand in.
  *
  * Deliberately the inverse of the celebration rather than a muted copy: the
- * particles fall instead of bursting out, the colour is red, and there is **no
- * backdrop blur**, so it reads as the world coming into focus rather than the
- * game pausing to admire something.
+ * particles fall instead of bursting out, and the colour is red.
  */
 export function RelegationOverlay({
   clubId,
@@ -147,11 +187,7 @@ export function RelegationOverlay({
   }, [onDone, reducedMotion]);
 
   return (
-    <button
-      onClick={onDone}
-      aria-label="dismiss"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/30"
-    >
+    <Moment kind="relegation" label={t('career.relegated')} onDone={onDone}>
       <div className="relative flex items-center justify-center">
         <div className="absolute h-28 w-28 rounded-full bg-loss/20 blur-xl" />
         {(reducedMotion ? [] : Array.from({ length: 18 }, (_, i) => i)).map((i) => (
@@ -184,14 +220,14 @@ export function RelegationOverlay({
         </span>
       </div>
       <div className={`${reducedMotion ? '' : 'animate-rise'} mt-4 flex flex-col items-center gap-1`}>
-        <span className="display rounded-full bg-loss/15 px-3 py-1 text-[13px] font-bold uppercase tracking-wide text-loss">
+        <span className="display rounded-full bg-loss/15 px-3 py-1 text-body font-bold uppercase tracking-wide text-loss">
           {t('career.relegated')}
         </span>
         {club ? (
-          <span className="text-[11.5px] text-white/45">{clubShort(club)}</span>
+          <span className="text-note text-white/70">{clubShort(club)}</span>
         ) : null}
       </div>
-    </button>
+    </Moment>
   );
 }
 

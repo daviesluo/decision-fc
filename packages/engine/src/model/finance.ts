@@ -71,8 +71,6 @@ export function transferFee(
 ): number {
   if (contractYearsRemaining <= 0) return 0; // free transfer
 
-  if (releaseClause !== null) return roundMoney(releaseClause);
-
   const yearsFactor =
     contractYearsRemaining >= 4 ? 1.25 :
     contractYearsRemaining === 3 ? 1.0 :
@@ -80,13 +78,20 @@ export function transferFee(
 
   const buyerFactor = remap(buyer.wealth, 20, 100, 0.8, 1.6);
   const stanceFactor = sellerStance === 'eager' ? 0.7 : sellerStance === 'unwilling' ? 1.8 : 1.0;
-  const noise = float(rng, 0.9, 1.15);
+  // With a clause in the contract nobody haggles, so there is no spread to draw.
+  const noise = releaseClause === null ? float(rng, 0.9, 1.15) : 1;
 
   // The factor stack can theoretically reach ~4.8×; cap the result at a bit
   // over triple market value and an absolute record-fee ceiling so a 99-rated
   // 24-year-old cannot generate a billion-euro transfer.
   const raw = player.marketValue * yearsFactor * buyerFactor * stanceFactor * noise;
-  return roundMoney(Math.min(raw, player.marketValue * 3.2, 350_000_000));
+  const price = Math.min(raw, player.marketValue * 3.2, 350_000_000);
+  /*
+   * A release clause is the most a buyer has to pay, not the price. It was
+   * charged in full however far his value had fallen since it was written: the
+   * worst case in real careers was a fee of 119 times what he was worth.
+   */
+  return roundMoney(releaseClause === null ? price : Math.min(price, releaseClause));
 }
 
 /**
@@ -152,17 +157,29 @@ const ROLE_WAGE_FACTOR: Record<SquadRole, number> = {
  * that pays modest wages — €214M to PSV for a player on €25k a week, which the
  * offer audit found once in 15,435 — produced a bonus of seven times his annual
  * salary. That is not a contract, it is the fee term leaking into a number that
- * is fundamentally a multiple of what a player earns. Four years' wage is the
- * ceiling, comfortably inside the audit's five.
+ * is fundamentally a multiple of what a player earns.
+ *
+ * **Half a year's wage for each year signed is the ceiling**, whoever pays it. A
+ * free transfer used to pay the same eighty-three weeks for one year as for
+ * five, so a thirty-six-year-old on a one-year deal was handed more for signing
+ * it than for playing it.
  */
-export function signingBonus(wage: number, fee: number, isFreeTransfer: boolean): number {
+export function signingBonus(wage: number, fee: number, isFreeTransfer: boolean, years: number): number {
   const base = wage * 26;
-  if (isFreeTransfer) return roundMoney(base * 3.2);
-  return roundMoney(Math.min(base * 0.8 + fee * 0.04, wage * 52 * 4));
+  const worth = isFreeTransfer ? base * 3.2 : base * 0.8 + fee * 0.04;
+  return roundMoney(Math.min(worth, base * years));
 }
 
-export function netOf(gross: number, country: Country): number {
-  return Math.round(gross * (1 - country.taxRate));
+export function netOf(gross: number, taxRate: number): number {
+  return Math.round(gross * (1 - taxRate));
+}
+
+/**
+ * Income tax is owed where the football is played, not where the passport is
+ * from. A move to Saudi Arabia is a move to a country without one.
+ */
+export function taxRateAt(club: Club, country: Country): number {
+  return club.taxFree ? 0 : country.taxRate;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +209,7 @@ export function annualSpend(investments: Investments, annualWage: number): numbe
 
 /** Training staff is the main way money converts back into playing ability. */
 export function trainingGrowthMultiplier(tier: number): number {
-  return [1.0, 1.09, 1.19, 1.3][clamp(Math.round(tier), 0, 3)]!;
+  return [1.0, 1.06, 1.12, 1.18][clamp(Math.round(tier), 0, 3)]!;
 }
 
 export function trainingInjuryMultiplier(tier: number): number {
@@ -224,13 +241,6 @@ export function endorsementIncome(
   const visibility = 0.4 + leagueStrength * 0.6;
   const lifestyleTerm = 1 + lifestyleExposureBonus(lifestyleTier) / 100;
   return roundMoney(abilityTerm * 26_000_000 * visibility * lifestyleTerm * float(rng, 0.8, 1.25));
-}
-
-/** Ventures compound when they work and go to zero when they do not. */
-export function ventureReturn(rng: Rng, staked: number): { value: number; wiped: boolean } {
-  if (staked <= 0) return { value: 0, wiped: false };
-  if (rng() < 0.07) return { value: 0, wiped: true };
-  return { value: roundMoney(staked * float(rng, 0.95, 1.35)), wiped: false };
 }
 
 /**

@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { LOCALES } from '@bg/content';
 import { PACE_DECISIONS } from '@bg/engine';
+import { FEEDBACK_KINDS, FEEDBACK_MAX, FEEDBACK_MIN } from './feedback';
 
 /**
  * The database has to accept every career the engine can produce.
@@ -46,9 +48,33 @@ describe('the leaderboard schema', () => {
 
   it('is what the edge function validates against', () => {
     const handler = readFileSync(join(root, 'packages', 'backend', 'edge', 'handler.ts'), 'utf8');
-    const match = /!\[([^\]]*)\]\.includes\(body\?\.pace\)/.exec(handler);
+    const match = /const PACES = \[([^\]]*)\]/.exec(handler);
     expect(match, 'the pace check in handler.ts moved; update this test').not.toBeNull();
     const named = [...match![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!).sort();
     expect(named).toEqual(paces);
+  });
+});
+
+/**
+ * The feedback form, for the same reason: a kind, a language or a length the
+ * form allows and the table refuses is a message a player wrote and nobody got.
+ */
+describe('the feedback table', () => {
+  const sql = readFileSync(join(sqlDir, '005-feedback-from-settings.sql'), 'utf8');
+  const lists = (column: string) =>
+    [...sql.matchAll(new RegExp(`${column} (?:not )?in \\(([^)]*)\\)`, 'g'))].map((m) =>
+      [...m[1]!.matchAll(/'([^']+)'/g)].map((n) => n[1]!),
+    );
+
+  it('takes every kind and every language the form can send', () => {
+    // Each is written twice: in the function that answers and in the table.
+    expect(lists('kind')).toEqual([[...FEEDBACK_KINDS], [...FEEDBACK_KINDS]]);
+    expect(lists('locale').map((l) => l.sort())).toEqual([[...LOCALES].sort(), [...LOCALES].sort()]);
+  });
+
+  it('takes a message of any length the form lets through', () => {
+    const bounds = [...sql.matchAll(/between (\d+) and (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(bounds.length).toBe(2);
+    for (const pair of bounds) expect(pair).toEqual([FEEDBACK_MIN, FEEDBACK_MAX]);
   });
 });

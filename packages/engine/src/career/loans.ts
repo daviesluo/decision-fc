@@ -377,6 +377,21 @@ export function loanDestinations(
   return chosen;
 }
 
+/**
+ * Which sentence is true of the clubs on the card.
+ *
+ * The rung says what the ladder was looking for, and a small world does not
+ * always have it. "These are top-flight clubs" was printed over a Championship
+ * side 98% of the times it appeared, so the words now follow the clubs that
+ * were drawn, and a mixed card gets the sentence that is true of any of them.
+ */
+function loanBody(rung: LoanRung, options: readonly LoanCandidate[]): string {
+  if (rung === 'home') return 'home';
+  if (options.every((entry) => entry.league.tier === 2)) return 'development';
+  if (rung === 'proving' && options.every((entry) => entry.league.tier === 1)) return 'proving';
+  return 'minutes';
+}
+
 export function buildLoanDecision(
   rng: Rng,
   world: World,
@@ -390,7 +405,6 @@ export function buildLoanDecision(
   // club has already decided he is going out, and there is no way to refuse
   // it. Fewer than three only when the world cannot supply three clubs that
   // would play him.
-  const effectiveRung = rung;
   const options = loanDestinations(rng, world, player, parentClub, [], leagueMoves, rung).slice(0, 3);
   /**
    * A seventeen-year-old's first loan is his own country's second tier, or he
@@ -434,9 +448,8 @@ export function buildLoanDecision(
     titleKey: 'decisions.loan.title',
     // Three different moves deserve three different framings: a boy going out
     // locally, a teenager sent down a division to learn, and a young player who
-    // has earned a look at the level above. The *effective* rung, so a home
-    // spell that had to go abroad is described as the move it actually is.
-    bodyKey: `decisions.loan.body_${effectiveRung}`,
+    // has earned a look at the level above.
+    bodyKey: `decisions.loan.body_${loanBody(rung, options)}`,
     params: { club: parentClub.id },
     options: decisionOptions,
   };

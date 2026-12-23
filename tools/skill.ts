@@ -21,9 +21,19 @@
  * flatter the engine: chase the biggest club, go as high as you can still play,
  * stay loyal, refuse every step up, and pick at random.
  *
- * Usage: pnpm skill [--runs=400] [--pace=standard] [--assert]
+ * And one question on top, about the cards between the windows: does it pay to
+ * always gamble? The same careers are played twice more, `bold` taking the
+ * gamble on every card that has one and `safe` never taking it, with everything
+ * else decided the same way. If either is far ahead the deck has a right answer.
+ *
+ * The seeds are independent, so they are split across processes (`--jobs`, up to
+ * four by default) and merged in order: the numbers do not depend on how many.
+ *
+ * Usage: pnpm skill [--runs=400] [--pace=standard] [--jobs=4] [--assert]
  */
 
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
 import { WORLD } from '../packages/content/src/index.js';
 import {
   createCareer,
@@ -95,6 +105,28 @@ function play(index: number, policy: Policy): Outcome | null {
   };
 }
 
+/**
+ * The nerve pair: `shrewd` in the windows, and one fixed answer on every card
+ * that sets a gamble against a certainty. A card about changing clubs is
+ * answered at random, by the same stream for both, so the only thing that
+ * separates them is the gambles.
+ */
+const nerve =
+  (bold: boolean): Policy =>
+  (state, rng) => {
+    const pending = state.pending!;
+    if (pending.kind !== 'career_event') return POLICIES.find((p) => p.name === 'shrewd')!.play(state, rng);
+    const roll = rng();
+    const gamble = pending.options.find((o) => o.outcomes.length > 1);
+    const certain = pending.options.find((o) => o.outcomes.length <= 1);
+    if (gamble && certain && pending.options.every((o) => !o.clubId)) return (bold ? gamble : certain).id;
+    return pending.options[Math.floor(roll * pending.options.length)]!.id;
+  };
+/** How far apart the two may finish, as a share of the safe one's legacy. */
+const NERVE_LIMIT = 0.1;
+
+const mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
+
 const median = (values: number[]): number => {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -108,188 +140,267 @@ const quantile = (values: number[], q: number): number => {
 const results = new Map<string, Outcome[]>();
 /** Per seed: how far apart the best and worst policy landed on it. */
 const perSeedRange: number[] = [];
+const bold: number[] = [];
+const safe: number[] = [];
 
-for (let i = 0; i < RUNS; i += 1) {
-  const onThisSeed: number[] = [];
-  for (const { name, play: policy } of POLICIES) {
-    const outcome = play(i, policy);
-    if (!outcome) continue;
-    if (!results.has(name)) results.set(name, []);
-    results.get(name)!.push(outcome);
-    onThisSeed.push(outcome.legacy);
-  }
-  if (onThisSeed.length === POLICIES.length) {
-    perSeedRange.push(Math.max(...onThisSeed) - Math.min(...onThisSeed));
-  }
+/** Everything played on one seed: a career per policy, then the nerve pair. */
+interface SeedRow {
+  i: number;
+  byPolicy: (Outcome | null)[];
+  boldly: Outcome | null;
+  safely: Outcome | null;
 }
+const playSeed = (i: number): SeedRow => ({
+  i,
+  byPolicy: POLICIES.map(({ play: policy }) => play(i, policy)),
+  boldly: play(i, nerve(true)),
+  safely: play(i, nerve(false)),
+});
 
-const money = (v: number) => (v >= 1e6 ? `€${(v / 1e6).toFixed(1)}M` : `€${(v / 1e3).toFixed(0)}K`);
+const [PART, PARTS] = (arg('part') ?? '0/1').split('/').map(Number) as [number, number];
+const mine = () =>
+  Array.from({ length: RUNS }, (_, i) => i)
+    .filter((i) => i % PARTS === PART)
+    .map(playSeed);
+const JOBS = Math.max(1, Math.min(RUNS, Number(arg('jobs') ?? Math.min(4, availableParallelism()))));
+const runPart = (part: number): Promise<SeedRow[]> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [...process.execArgv, process.argv[1]!, `--runs=${RUNS}`, `--pace=${PACE}`, `--part=${part}/${JOBS}`],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code) =>
+      code === 0
+        ? resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as SeedRow[])
+        : reject(new Error(`part ${part} of ${JOBS} exited with ${code}`)),
+    );
+  });
+function report(rows: SeedRow[]): void {
+  for (const { byPolicy, boldly, safely } of rows) {
+    const onThisSeed: number[] = [];
+    byPolicy.forEach((outcome, k) => {
+      if (!outcome) return;
+      const { name } = POLICIES[k]!;
+      if (!results.has(name)) results.set(name, []);
+      results.get(name)!.push(outcome);
+      onThisSeed.push(outcome.legacy);
+    });
+    if (boldly && safely) {
+      bold.push(boldly.legacy);
+      safe.push(safely.legacy);
+    }
+    if (onThisSeed.length === POLICIES.length) {
+      perSeedRange.push(Math.max(...onThisSeed) - Math.min(...onThisSeed));
+    }
+  }
 
-console.log(`\n  ${RUNS} seeds · pace=${PACE} · ${POLICIES.length} policies each\n`);
-console.log('  WHAT EACH WAY OF PLAYING PRODUCES (medians)');
-console.log('    policy        legacy   earnings   peak value   peak OVR');
-for (const { name } of POLICIES) {
-  const rows = results.get(name) ?? [];
+  const money = (v: number) => (v >= 1e6 ? `€${(v / 1e6).toFixed(1)}M` : `€${(v / 1e3).toFixed(0)}K`);
+
+  console.log(`\n  ${RUNS} seeds · pace=${PACE} · ${POLICIES.length} policies each\n`);
+  console.log('  WHAT EACH WAY OF PLAYING PRODUCES (medians)');
+  console.log('    policy        legacy   earnings   peak value   peak OVR');
+  for (const { name } of POLICIES) {
+    const rows = results.get(name) ?? [];
+    console.log(
+      `    ${name.padEnd(13)} ${String(median(rows.map((r) => r.legacy))).padStart(6)}` +
+        `   ${money(median(rows.map((r) => r.earnings))).padStart(8)}` +
+        `   ${money(median(rows.map((r) => r.peakValue))).padStart(10)}` +
+        `   ${String(median(rows.map((r) => r.peakOverall))).padStart(8)}`,
+    );
+  }
+
+  // The two numbers the whole tool exists for.
+  const ambitious = (results.get('ambitious') ?? []).map((r) => r.legacy);
+  const unambitious = (results.get('unambitious') ?? []).map((r) => r.legacy);
+  const randomPlay = (results.get('random') ?? []).map((r) => r.legacy);
+
+  // Luck: how far apart two careers land when played the same way.
+  const luckSpread = quantile(ambitious, 0.9) - quantile(ambitious, 0.1);
+  // Choice: how far apart one career lands when played differently.
+  const choiceSpread = median(perSeedRange);
+  const skillShare = choiceSpread / (choiceSpread + luckSpread);
+
+  console.log('\n  LUCK versus CHOICE, on the legacy score');
+  console.log(`    same policy, different seeds  (p10→p90)   ${luckSpread}`);
+  console.log(`    same seed, different policies (median)    ${choiceSpread}`);
   console.log(
-    `    ${name.padEnd(13)} ${String(median(rows.map((r) => r.legacy))).padStart(6)}` +
-      `   ${money(median(rows.map((r) => r.earnings))).padStart(8)}` +
-      `   ${money(median(rows.map((r) => r.peakValue))).padStart(10)}` +
-      `   ${String(median(rows.map((r) => r.peakOverall))).padStart(8)}`,
+    `    → the player controls ${(skillShare * 100).toFixed(0)}% of the range he can see`,
   );
-}
-
-// The two numbers the whole tool exists for.
-const ambitious = (results.get('ambitious') ?? []).map((r) => r.legacy);
-const unambitious = (results.get('unambitious') ?? []).map((r) => r.legacy);
-const randomPlay = (results.get('random') ?? []).map((r) => r.legacy);
-
-// Luck: how far apart two careers land when played the same way.
-const luckSpread = quantile(ambitious, 0.9) - quantile(ambitious, 0.1);
-// Choice: how far apart one career lands when played differently.
-const choiceSpread = median(perSeedRange);
-const skillShare = choiceSpread / (choiceSpread + luckSpread);
-
-console.log('\n  LUCK versus CHOICE, on the legacy score');
-console.log(`    same policy, different seeds  (p10→p90)   ${luckSpread}`);
-console.log(`    same seed, different policies (median)    ${choiceSpread}`);
-console.log(
-  `    → the player controls ${(skillShare * 100).toFixed(0)}% of the range he can see`,
-);
-
-/**
- * Deliberate play, not one particular idea of it.
- *
- * This measured `ambitious` alone — chase the biggest badge on the card — and
- * that stopped being the best way to play the game. `shrewd` reads the squad
- * role against the player's own ability, which is the decision the whole ladder
- * was built to pose, and it now tops the legacy board. Holding the gate to
- * `ambitious` would have it fail precisely when the game got deeper: badge
- * chasing losing to role reading is the design working.
- *
- * So the claim under test is the honest one — **playing deliberately beats
- * playing indifferently** — and it is measured on whichever deliberate policy
- * the game currently rewards, seed by seed against the same career played
- * badly and played at random.
- */
-const DELIBERATE = ['ambitious', 'shrewd'] as const;
-const best = DELIBERATE.map((name) => (results.get(name) ?? []).map((r) => r.legacy)).reduce((a, b) =>
-  median(a) >= median(b) ? a : b,
-);
-const bestName = DELIBERATE.map((name) => ({ name, list: (results.get(name) ?? []).map((r) => r.legacy) })).reduce(
-  (a, b) => (median(a.list) >= median(b.list) ? a : b),
-).name;
-
-let beatsRandom = 0;
-let beatsFloor = 0;
-const n = Math.min(best.length, randomPlay.length, unambitious.length);
-for (let i = 0; i < n; i += 1) {
-  if (best[i]! > randomPlay[i]!) beatsRandom += 1;
-  if (best[i]! > unambitious[i]!) beatsFloor += 1;
-}
-console.log('\n  DOES PLAYING WELL WIN?');
-console.log(`    best deliberate policy is ${bestName}`);
-console.log(`    it beats random      on ${((beatsRandom / n) * 100).toFixed(0)}% of seeds`);
-console.log(`    it beats unambitious on ${((beatsFloor / n) * 100).toFixed(0)}% of seeds`);
-console.log(
-  `    median legacy: ${bestName} ${median(best)} · ambitious ${median(ambitious)} · random ${median(randomPlay)} · unambitious ${median(unambitious)}`,
-);
-
-/**
- * Different routes, not one route. The design claim is that the three boards
- * reward different decisions — so a policy that maximises one should not
- * automatically top the others.
- */
-console.log('\n  DO THE THREE BOARDS REWARD DIFFERENT PLAY?');
-for (const board of ['legacy'] as const) {
-  const ranking = POLICIES.map(({ name }) => ({
-    name,
-    value: median((results.get(name) ?? []).map((r) => r[board])),
-  })).sort((a, b) => b.value - a.value);
-  console.log(`    ${board} medians  ${ranking.map((r) => `${r.name} ${r.value}`).join(' · ')}`);
-}
-for (const board of ['legacy', 'earnings', 'peakValue'] as const) {
-  const ranking = POLICIES.map(({ name }) => ({
-    name,
-    value: median((results.get(name) ?? []).map((r) => r[board])),
-  })).sort((a, b) => b.value - a.value);
-  console.log(`    ${board.padEnd(10)} ${ranking.map((r) => r.name).join(' > ')}`);
-}
-console.log('');
-
-if (ASSERT) {
-  const failures: string[] = [];
-  /*
-   * The floors sit a little under what the game currently does — 66% / 65% /
-   * 31% over 1,600 seeds — so this catches a change that quietly hands the
-   * career to the dice without flaking on ordinary sampling noise. They are not
-   * aspirations: if the game should reward decisions *more* than it does, raise
-   * the design first and these afterwards.
-   *
-   * The floor against `unambitious` was 65 and is now 60, and the reason is a
-   * design decision rather than a drift. Cards no longer deal an option that
-   * another option beats on stature, role and wage alike — see `outbids` — so
-   * indifferent play can no longer be punished for pressing a button that was
-   * dead on arrival. That lifted the floor by ten per cent of a career
-   * (unambitious 1,627 → 1,785 legacy) while leaving deliberate play where it
-   * was, and it compresses this particular statistic by construction.
-   *
-   * **These numbers are the 2026-08 reference and have moved since.** The run
-   * that shipped on 2026-09-17 prints 69% / 63% / 29%: the medal-and-minutes
-   * change lowered every legacy score, which compressed `skillShare` from 31%
-   * to 29%. The floors below were deliberately left where they were rather
-   * than lowered to follow it — a floor that chases the measurement is not a
-   * floor — and 29% against a 22% floor is still comfortable.
-   */
-  if (beatsFloor / n < 0.6) {
-    failures.push(
-      `deliberate play beat unambitious on only ${((beatsFloor / n) * 100).toFixed(0)}% of seeds (want ≥60%)`,
-    );
-  }
-  if (beatsRandom / n < 0.58) {
-    failures.push(
-      `deliberate play beat random on only ${((beatsRandom / n) * 100).toFixed(0)}% of seeds (want ≥58%)`,
-    );
-  }
-  if (skillShare < 0.22) {
-    failures.push(
-      `choice accounts for only ${(skillShare * 100).toFixed(0)}% of the visible range (want ≥22%)`,
-    );
-  }
 
   /**
-   * **Reading a squad role must beat chasing a badge.**
+   * Deliberate play, not one particular idea of it.
    *
-   * This is the assertion that was missing, and its absence was the most
-   * valuable thing an independent audit of the September work found. Over 400
-   * seeds the best way to play this game used to be `ambitious` — take the
-   * biggest club on every card and ignore the role that comes with it — which
-   * made the squad ladder the whole game is built on decoration. Fixing it
-   * (a medal is worth the minutes behind it; a bench costs development) was
-   * the deepest change in that round.
+   * This measured `ambitious` alone — chase the biggest badge on the card — and
+   * that stopped being the best way to play the game. `shrewd` reads the squad
+   * role against the player's own ability, which is the decision the whole ladder
+   * was built to pose, and it now tops the legacy board. Holding the gate to
+   * `ambitious` would have it fail precisely when the game got deeper: badge
+   * chasing losing to role reading is the design working.
    *
-   * And nothing guarded the result. The three floors above all use *the best*
-   * deliberate policy, so they stay green whichever of the two is winning: a
-   * future tuning pass could quietly restore the inversion with every gate
-   * passing and the docs still claiming otherwise.
-   *
-   * Legacy is the board that has to hold, because it is the one the ordering
-   * is a claim about. The margin is small by nature — 1,986 against 1,939 when
-   * this was written, about 2.4% — so this asserts the *order* and not a gap:
-   * a tie or a reversal fails, and the width of the win is a design question
-   * rather than a gate.
+   * So the claim under test is the honest one — **playing deliberately beats
+   * playing indifferently** — and it is measured on whichever deliberate policy
+   * the game currently rewards, seed by seed against the same career played
+   * badly and played at random.
    */
-  const shrewdLegacy = median((results.get('shrewd') ?? []).map((r) => r.legacy));
-  const ambitiousLegacy = median(ambitious);
-  if (shrewdLegacy <= ambitiousLegacy) {
-    failures.push(
-      `chasing the badge beats reading the role again: ambitious ${ambitiousLegacy} ≥ shrewd ${shrewdLegacy} on legacy`,
-    );
+  const DELIBERATE = ['ambitious', 'shrewd'] as const;
+  const best = DELIBERATE.map((name) => (results.get(name) ?? []).map((r) => r.legacy)).reduce((a, b) =>
+    median(a) >= median(b) ? a : b,
+  );
+  const bestName = DELIBERATE.map((name) => ({ name, list: (results.get(name) ?? []).map((r) => r.legacy) })).reduce(
+    (a, b) => (median(a.list) >= median(b.list) ? a : b),
+  ).name;
+
+  let beatsRandom = 0;
+  let beatsFloor = 0;
+  const n = Math.min(best.length, randomPlay.length, unambitious.length);
+  for (let i = 0; i < n; i += 1) {
+    if (best[i]! > randomPlay[i]!) beatsRandom += 1;
+    if (best[i]! > unambitious[i]!) beatsFloor += 1;
   }
-  if (failures.length > 0) {
-    console.log('  ✗ this is drifting towards a luck game:');
-    for (const f of failures) console.log(`      ${f}`);
-    console.log('');
-    process.exit(1);
+  console.log('\n  DOES PLAYING WELL WIN?');
+  console.log(`    best deliberate policy is ${bestName}`);
+  console.log(`    it beats random      on ${((beatsRandom / n) * 100).toFixed(0)}% of seeds`);
+  console.log(`    it beats unambitious on ${((beatsFloor / n) * 100).toFixed(0)}% of seeds`);
+  console.log(
+    `    median legacy: ${bestName} ${median(best)} · ambitious ${median(ambitious)} · random ${median(randomPlay)} · unambitious ${median(unambitious)}`,
+  );
+
+  /**
+   * Different routes, not one route. The design claim is that the three boards
+   * reward different decisions — so a policy that maximises one should not
+   * automatically top the others.
+   */
+  console.log('\n  DO THE THREE BOARDS REWARD DIFFERENT PLAY?');
+  for (const board of ['legacy'] as const) {
+    const ranking = POLICIES.map(({ name }) => ({
+      name,
+      value: median((results.get(name) ?? []).map((r) => r[board])),
+    })).sort((a, b) => b.value - a.value);
+    console.log(`    ${board} medians  ${ranking.map((r) => `${r.name} ${r.value}`).join(' · ')}`);
   }
-  console.log('  ✓ decisions still decide careers\n');
+  for (const board of ['legacy', 'earnings', 'peakValue'] as const) {
+    const ranking = POLICIES.map(({ name }) => ({
+      name,
+      value: median((results.get(name) ?? []).map((r) => r[board])),
+    })).sort((a, b) => b.value - a.value);
+    console.log(`    ${board.padEnd(10)} ${ranking.map((r) => r.name).join(' > ')}`);
+  }
+
+  const nerveGap = mean(bold) / mean(safe) - 1;
+  console.log('\n  DOES IT PAY TO ALWAYS GAMBLE?');
+  console.log(
+    `    average legacy: always gamble ${mean(bold).toFixed(0)} · always safe ${mean(safe).toFixed(0)}` +
+      ` · ${nerveGap >= 0 ? '+' : ''}${(nerveGap * 100).toFixed(1)}%`,
+  );
+  console.log(
+    `    the gambler finishes ahead on ${((bold.filter((b, i) => b > safe[i]!).length / Math.max(1, bold.length)) * 100).toFixed(0)}% of seeds`,
+  );
+  console.log('');
+
+  if (ASSERT) {
+    const failures: string[] = [];
+    /*
+     * The floors sit a little under what the game currently does — 66% / 65% /
+     * 31% over 1,600 seeds — so this catches a change that quietly hands the
+     * career to the dice without flaking on ordinary sampling noise. They are not
+     * aspirations: if the game should reward decisions *more* than it does, raise
+     * the design first and these afterwards.
+     *
+     * The floor against `unambitious` was 65 and is now 60, and the reason is a
+     * design decision rather than a drift. Cards no longer deal an option that
+     * another option beats on stature, role and wage alike — see `outbids` — so
+     * indifferent play can no longer be punished for pressing a button that was
+     * dead on arrival. That lifted the floor by ten per cent of a career
+     * (unambitious 1,627 → 1,785 legacy) while leaving deliberate play where it
+     * was, and it compresses this particular statistic by construction.
+     *
+     * **These numbers are the 2026-08 reference and have moved since.** The run
+     * that shipped on 2026-09-17 prints 69% / 63% / 29%: the medal-and-minutes
+     * change lowered every legacy score, which compressed `skillShare` from 31%
+     * to 29%. The floors below were deliberately left where they were rather
+     * than lowered to follow it — a floor that chases the measurement is not a
+     * floor — and 29% against a 22% floor is still comfortable.
+     */
+    if (beatsFloor / n < 0.6) {
+      failures.push(
+        `deliberate play beat unambitious on only ${((beatsFloor / n) * 100).toFixed(0)}% of seeds (want ≥60%)`,
+      );
+    }
+    if (beatsRandom / n < 0.58) {
+      failures.push(
+        `deliberate play beat random on only ${((beatsRandom / n) * 100).toFixed(0)}% of seeds (want ≥58%)`,
+      );
+    }
+    if (skillShare < 0.22) {
+      failures.push(
+        `choice accounts for only ${(skillShare * 100).toFixed(0)}% of the visible range (want ≥22%)`,
+      );
+    }
+
+    /**
+     * **Reading a squad role must beat chasing a badge.**
+     *
+     * This is the assertion that was missing, and its absence was the most
+     * valuable thing an independent audit of the September work found. Over 400
+     * seeds the best way to play this game used to be `ambitious` — take the
+     * biggest club on every card and ignore the role that comes with it — which
+     * made the squad ladder the whole game is built on decoration. Fixing it
+     * (a medal is worth the minutes behind it; a bench costs development) was
+     * the deepest change in that round.
+     *
+     * And nothing guarded the result. The three floors above all use *the best*
+     * deliberate policy, so they stay green whichever of the two is winning: a
+     * future tuning pass could quietly restore the inversion with every gate
+     * passing and the docs still claiming otherwise.
+     *
+     * Legacy is the board that has to hold, because it is the one the ordering
+     * is a claim about. The margin is small by nature — 1,986 against 1,939 when
+     * this was written, about 2.4% — so this asserts the *order* and not a gap:
+     * a tie or a reversal fails, and the width of the win is a design question
+     * rather than a gate.
+     */
+    const shrewdLegacy = median((results.get('shrewd') ?? []).map((r) => r.legacy));
+    const ambitiousLegacy = median(ambitious);
+    if (shrewdLegacy <= ambitiousLegacy) {
+      failures.push(
+        `chasing the badge beats reading the role again: ambitious ${ambitiousLegacy} ≥ shrewd ${shrewdLegacy} on legacy`,
+      );
+    }
+    /*
+     * It was +45% once, and nothing here noticed: every policy above answers a
+     * card with its first option, which is the gamble on all but a few of them,
+     * so all of them were gambling. A bad branch cost a rung for a season and a
+     * good one paid ability for life.
+     */
+    if (Math.abs(nerveGap) > NERVE_LIMIT) {
+      failures.push(
+        `the cards have a right answer: always gambling is ${(nerveGap * 100).toFixed(1)}% from always playing safe (want within ±${NERVE_LIMIT * 100}%)`,
+      );
+    }
+    if (failures.length > 0) {
+      console.log('  ✗ decisions are not deciding careers the way they should:');
+      for (const f of failures) console.log(`      ${f}`);
+      console.log('');
+      process.exit(1);
+    }
+    console.log('  ✓ decisions still decide careers\n');
+  }
+}
+
+if (arg('part')) {
+  // Left to end by itself: exiting here would cut off what the pipe still holds.
+  process.stdout.write(JSON.stringify(mine()));
+} else {
+  const parts = JOBS === 1 ? Promise.resolve([mine()]) : Promise.all(Array.from({ length: JOBS }, (_, k) => runPart(k)));
+  parts.then(
+    (all) => report(all.flat().sort((a, b) => a.i - b.i)),
+    (error: unknown) => {
+      console.error(error);
+      process.exit(1);
+    },
+  );
 }

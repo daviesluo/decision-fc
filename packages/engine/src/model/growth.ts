@@ -54,22 +54,22 @@ type CycleTable = Record<number, [min: number, max: number]>;
  */
 const PROFILE_TABLES: Record<DevelopmentProfile, CycleTable> = {
   early: {
-    18: [5, 12], 20: [4, 12], 22: [3, 10], 24: [2, 9], 26: [1, 6],
+    18: [5, 12], 20: [5, 10], 22: [4, 8], 24: [2, 7], 26: [1, 5],
     28: [-1, 2], 30: [-2, 0], 32: [-4, 0], 34: [-6, -1], 36: [-8, -2], 38: [-10, -3],
   },
   normal: {
-    18: [2, 7], 20: [2, 9], 22: [2, 9], 24: [2, 9], 26: [2, 8],
+    18: [2, 7], 20: [2, 8], 22: [3, 7], 24: [3, 7], 26: [2, 6],
     28: [1, 6], 30: [0, 3], 32: [-2, 0], 34: [-5, -1], 36: [-7, -2], 38: [-10, -3],
   },
   late: {
-    18: [0, 5], 20: [1, 7], 22: [1, 8], 24: [2, 9], 26: [2, 9],
-    28: [2, 8], 30: [1, 5], 32: [-1, 1], 34: [-4, 0], 36: [-7, -2], 38: [-10, -3],
+    18: [0, 5], 20: [1, 7], 22: [2, 6], 24: [3, 7], 26: [2, 8],
+    28: [2, 6], 30: [1, 5], 32: [-1, 1], 34: [-4, 0], 36: [-7, -2], 38: [-10, -3],
   },
 };
 
 /** Goalkeepers develop on their own curve: later, flatter, longer. */
 const GK_TABLE: CycleTable = {
-  18: [2, 10], 20: [2, 10], 22: [2, 9], 24: [2, 8], 26: [1, 7],
+  18: [2, 10], 20: [3, 9], 22: [3, 7], 24: [2, 7], 26: [2, 6],
   28: [1, 5], 30: [0, 0], 32: [-1, 0], 34: [-2, 0], 36: [-4, -1], 38: [-6, -2],
 };
 
@@ -358,7 +358,7 @@ export function developPlayer(rng: Rng, player: Player, context: GrowthContext):
   // −14. So decline is only ever softened, by coaching above 1, and a sub-1
   // multiplier slows gains while leaving the loss the curve actually drew.
   const multiplier = clamp(context.multiplier, 0.5, 1.6);
-  const scaled = context.suspended
+  const earned = context.suspended
     ? 0
     : raw > 0
       ? raw * multiplier
@@ -368,16 +368,25 @@ export function developPlayer(rng: Rng, player: Player, context: GrowthContext):
   // uncapped so the early-development arcs the tables were tuned for are
   // untouched. A lasting injury lands on top of this in `playSeason`, and the
   // two together are bounded there.
-  const delta = Math.max(Math.round(scaled), -MAX_SEASON_DECLINE);
+  const carried = context.cycle?.carry ?? 0;
+  const owed = Math.max(earned + carried, -MAX_SEASON_DECLINE);
+  const delta = context.suspended ? 0 : Math.round(owed);
 
   const attributes = delta === 0 ? { ...player.attributes } : applyOverallDelta(rng, player, delta, context.focus);
   const overall = computeOverall(attributes, player.position);
+
+  /*
+   * What he was owed less what he got, whichever way it fell short: a fraction
+   * that rounded away, or an attribute already at its limit. Never more than a
+   * point, so a player at 99 does not bank years of it.
+   */
+  const carry = context.suspended ? carried : clamp(owed - (overall - player.overall), -1, 1);
 
   return {
     attributes,
     overall,
     delta: overall - player.overall,
-    cycle: { ...cycle, nextPart: cycle.nextPart === 0 ? 1 : 0 },
+    cycle: { ...cycle, nextPart: cycle.nextPart === 0 ? 1 : 0, carry },
   };
 }
 
@@ -424,34 +433,3 @@ function applyOverallDelta(rng: Rng, player: Player, delta: number, focus: Attri
   );
 }
 
-/**
- * What the player is allowed to know about his own ceiling. There is no
- * hidden potential number in this model — the talent profile is the ceiling —
- * so the range is projected from the profile's remaining upside.
- */
-export function potentialRange(player: Player): [number, number] {
-  const table = player.position === 'GK' ? GK_TABLE : PROFILE_TABLES[player.hidden.developmentProfile];
-  let low = 0;
-  let high = 0;
-  for (let age = targetAgeFor(player.age); age <= 38; age += 2) {
-    const band = table[age];
-    if (!band) break;
-    const tilt = tiltFor(player.archetype, age);
-    low += Math.max(0, band[0] + tilt);
-    high += Math.max(0, band[1] + tilt);
-  }
-  // Scouts hedge: the younger the player, the wider the guess.
-  const certainty = clamp((player.age - 15) / 9, 0, 1);
-  const spread = Math.round(6 * (1 - certainty));
-  const floor = clamp(player.overall + Math.round(low * 0.6) - spread, player.overall, 99);
-  const ceiling = clamp(player.overall + Math.round(high * 0.7) + spread, floor, 99);
-  return [floor, ceiling];
-}
-
-/**
- * A rough ceiling estimate, for the parts of the world model that ask "how
- * good might this player become?" — scouting interest, academy offers.
- */
-export function projectedCeiling(player: Player): number {
-  return potentialRange(player)[1];
-}

@@ -8,24 +8,23 @@
  * the other one**.
  *
  * That question needs the options in one currency, so this converts every
- * effect a card can carry into a single number of career points and compares
- * them. The exchange rates are rough on purpose — the tool is looking for
- * options that are three times better than their alternative, not for ones
- * that are five per cent better — and they are stated in `WORTH` so an
- * argument about them is an argument about a constant.
+ * effect a card can carry into a single number and compares them. The exchange
+ * rates are in `WORTH`, with how they were measured.
  *
  * It reports four shapes:
  *
  *   DOMINATED   one option beats another so heavily that picking the loser is
  *               a mistake, and a card with a mistake on it is not a decision.
+ *               Two options pulling the same way by a little add up over a
+ *               career; `pnpm skill` is the gate that plays that out.
  *   FLAT        every option lands in the same place and none of them is a
  *               gamble. A card nobody can play wrong is a tap.
- *   FREE LUNCH  the best option on the card, and it cannot cost anything.
- *               Nothing to weigh, whatever the size of the gap.
+ *   FREE LUNCH  an option that cannot cost anything and that nothing else on
+ *               the card can beat, not even a gamble that comes off.
  *   FREE ROLL   a gamble whose worst branch is no worse than the safe option.
  *               There is nothing to weigh.
- *   NO PREMIUM  a gamble worth exactly what the safe option is worth. Risk
- *               without a reason is a coin flip with nothing on it.
+ *   NO PREMIUM  a gamble that pays no more than the safe option even when it
+ *               comes off. Risk without a reason.
  *
  * None of these is automatically a bug — `mysterious_substance` is *meant* to
  * be a temptation with a terrible tail, and `decisive_penalty` is *meant* to be
@@ -38,83 +37,94 @@ import { EVENTS } from '../packages/engine/src/career/events.js';
 import type { Effect } from '../packages/engine/src/career/effects.js';
 
 /**
- * What one of each thing is worth, in career points.
+ * What one of each thing is worth, in tenths of a legacy point.
  *
- * Anchored on ability, because ability is what the whole game is denominated
- * in: it sets the squad place, the wage follows the place, and the boards
- * follow both. A rung of squad standing for one season is worth a bit less
- * than a permanent point of ability, and a week's wage is worth very little
- * next to either — which is the honest ordering, and the reason the money
- * cards had to be counted in weeks before they meant anything at all.
+ * Measured, not argued: the same careers were played twice, once with the
+ * effect applied on one card in five and once without, and the difference in
+ * legacy was divided by the number of applications (1,600 careers an effect).
+ * A permanent point of ability is worth about 150 legacy points, a lost one
+ * costs about 120, and almost everything else on a card is small beside it. The
+ * older table was a guess, and it guessed a rung of squad standing at more than
+ * half a point of ability when it is a tenth of one. That is how a gamble whose
+ * bad branch cost a rung came to look fair.
+ *
+ * Money is the exception. It buys very little legacy and has a board of its own,
+ * so a week of wages and a tenth on the wage keep prices set by hand.
  */
 const WORTH = {
-  /** A permanent point of OVR. */
-  overall: 10,
-  /** A point handed back after the current period. */
-  deferred: 7,
-  /** A point lost for one season only. */
-  temporary: 4,
+  /** Permanent ability gained: the first point, and each one after it. */
+  gainFirst: 15,
+  gainNext: 19,
+  /** A permanent point of ability lost. */
+  loss: 12,
+  /** A point for one season only, either way. */
+  temporary: 0.2,
   /** One rung of squad standing, for one season. */
-  rung: 6,
-  /** A single named attribute point — narrower than an OVR point. */
-  attribute: 4,
+  rungUp: 1.1,
+  rungDown: 2.5,
   /** One week of the current wage. */
   week: 0.35,
-  /** A season at ×1.1 development, which is roughly a third of a point. */
-  growthTenth: 3,
+  /** A season at ×1.1 development, and at ×0.9. */
+  growthTenth: 2,
+  slowTenth: 2.4,
   /** A season at ×1.1 injury risk. */
-  injuryTenth: 2.5,
+  injuryTenth: 0.1,
   /** A ten-per-cent change to the wage the contract carries forward. */
   wageTenth: 6,
-  /** Losing the season: fringe, no development, no national squad. */
-  suspended: 55,
-  /** A doping ban, which is the first line of the obituary. */
-  dopingBan: 40,
-  /** A trophy multiplier moved by 0.5 in one competition. */
-  trophyHalf: 9,
-  /** Winning or losing the silverware the pre-simulation flagged. */
-  pendingTrophy: 22,
-  /** A tournament with the national side. */
-  callUp: 12,
-  /** Changing clubs — neither good nor bad on its own; the offer is priced. */
-  transfer: 0,
-  /** Being made to move next summer. */
-  forcedMove: 8,
-  /** Learning a new position, which buys years at the far end. */
-  newPosition: 6,
+  /** A doping ban: the season, and everything it costs afterwards. */
+  dopingBan: 84,
+  /** A trophy multiplier moved by 0.5, in the league and in a cup. */
+  leagueHalf: 0.6,
+  cupHalf: 0.25,
+  /** Winning the silverware the pre-simulation flagged, or losing it. */
+  pendingTrophy: 14,
+  /** A tournament he would have missed, and one he might have been picked for. */
+  callUp: 3,
+  missedCall: 0.5,
+  /** What a new position costs him at once: the average of the one to four
+      points a card may ask, which the card itself prints. */
+  newPosition: 2.5,
 } as const;
 
+const ability = (points: number): number =>
+  points > 0
+    ? Math.min(points, 1) * WORTH.gainFirst + Math.max(0, points - 1) * WORTH.gainNext
+    : points * WORTH.loss;
+
 function worth(effect: Effect): number {
-  let total = 0;
-  total += (effect.overall ?? 0) * WORTH.overall;
-  total += (effect.deferredOverall ?? 0) * WORTH.deferred;
+  // Taken together, because a card that costs three now and hands four back is
+  // a card worth one point, not a loss and a separate gain. A new position is
+  // part of the sum: it is a cost, and the card pays it back or does not.
+  let total = ability(
+    (effect.overall ?? 0) + (effect.deferredOverall ?? 0) - (effect.changePosition ? WORTH.newPosition : 0),
+  );
   total += (effect.temporary ?? 0) * WORTH.temporary;
-  total += (effect.roleShift ?? 0) * WORTH.rung;
-  for (const delta of Object.values(effect.attributes ?? {})) total += (delta ?? 0) * WORTH.attribute;
+  const rungs = effect.roleShift ?? (effect.role ? 1 : 0);
+  total += rungs * (rungs > 0 ? WORTH.rungUp : WORTH.rungDown);
   total += (effect.cashWeeks ?? 0) * WORTH.week;
   // A flat euro figure is priced at a mid-career wage, which is the only way to
   // compare it with the cards that are written in weeks.
   total += ((effect.cash ?? 0) / 60_000) * WORTH.week;
-  if (effect.growthMultiplier) total += (effect.growthMultiplier - 1) * 10 * WORTH.growthTenth;
+  if (effect.growthMultiplier) {
+    const tenths = (effect.growthMultiplier - 1) * 10;
+    total += tenths * (tenths > 0 ? WORTH.growthTenth : WORTH.slowTenth);
+  }
   if (effect.injuryRiskMultiplier) total -= (effect.injuryRiskMultiplier - 1) * 10 * WORTH.injuryTenth;
   if (effect.wageMultiplier) total += (effect.wageMultiplier - 1) * 10 * WORTH.wageTenth;
-  if (effect.suspended) total -= WORTH.suspended;
   if (effect.dopingBan) total -= WORTH.dopingBan;
-  for (const multiplier of [
-    effect.leagueTrophyMultiplier,
-    effect.cupTrophyMultiplier,
-    effect.continentalTrophyMultiplier,
-  ]) {
-    if (multiplier !== undefined) total += (multiplier - 1) * 2 * WORTH.trophyHalf;
+  if (effect.leagueTrophyMultiplier) total += (effect.leagueTrophyMultiplier - 1) * 2 * WORTH.leagueHalf;
+  for (const multiplier of [effect.cupTrophyMultiplier, effect.continentalTrophyMultiplier]) {
+    if (multiplier !== undefined) total += (multiplier - 1) * 2 * WORTH.cupHalf;
   }
   if (effect.forcePendingTrophy) total += WORTH.pendingTrophy;
   if (effect.skipPendingTrophy) total -= WORTH.pendingTrophy;
   if (effect.forceCallUp) total += WORTH.callUp;
-  if (effect.skipCallUp) total -= WORTH.callUp;
-  if (effect.forceTransfer) total -= WORTH.forcedMove;
-  if (effect.changePosition) total += WORTH.newPosition;
+  if (effect.skipCallUp) total -= WORTH.missedCall;
   return total;
 }
+
+/** How far apart two options may be before picking the lesser one is a mistake. */
+const DOMINATED_AT = 9;
 
 interface Judged {
   id: string;
@@ -152,13 +162,13 @@ const CARRIES_AN_OFFER = (event: (typeof EVENTS)[number]) =>
 /**
  * Cards whose value this table cannot see, and why.
  *
- * Both are real decisions whose worth depends on something outside the effect:
- * which competition *this* club could actually win, and which of two national
- * sides would actually pick him. Scoring them at zero and calling them flat
+ * Each is a real decision whose worth depends on something outside the effect:
+ * which competition *this* club could actually win, which of two national sides
+ * would actually pick him, and how far *his* country goes in the tournament. Scoring them at zero and calling them flat
  * would be the tool being wrong out loud, which is worse than the tool being
  * quiet.
  */
-const PRICED_ELSEWHERE = new Set(['club_priority', 'foreign_grandfather']);
+const PRICED_ELSEWHERE = new Set(['club_priority', 'foreign_grandfather', 'national_team_conflict']);
 
 /**
  * Which kinds of thing an option moves.
@@ -176,7 +186,7 @@ function kinds(option: ReturnType<typeof judgeRaw>): string {
 function judgeRaw(effects: Effect[]): Set<string> {
   const out = new Set<string>();
   for (const effect of effects) {
-    if (effect.overall || effect.deferredOverall || effect.temporary || effect.attributes) out.add('ability');
+    if (effect.overall || effect.deferredOverall || effect.temporary) out.add('ability');
     if (effect.role || effect.roleShift) out.add('standing');
     if (effect.cash || effect.cashWeeks) out.add('money');
     if (effect.wageMultiplier) out.add('wage');
@@ -224,28 +234,20 @@ for (const event of EVENTS) {
   };
 
   /*
-   * An option that cannot cost you anything and is worth more than every
-   * other one on the card. A gamble that cannot lose is one shape of it; a
-   * *certainty* that only gives is the other, and the second is the one that
-   * kept getting through — "learn the new position" bought a rung and a new
-   * position against an option that did nothing at all, and the gap was only
-   * twelve points, so a threshold written for dominated options never saw it.
-   * Size is not the test. Having nothing to weigh is the test.
-   */
-  /*
-   * The rule, and the strict version is the right one: **an option has
-   * to be able to cost you something.** Not "the gap is small", not "the other
-   * option is a different kind of good" — if the best thing on the card has no
-   * branch that hurts, the card has a right answer and is not a decision.
+   * The rule: **the best thing on the card has to leave something on the
+   * table.** Either it can hurt, or it is the certain option and the gamble
+   * beside it could have paid more. If neither is true the card has a right
+   * answer and is not a decision, however small the gap.
    *
-   * A softer version of this test was tried, exempting cards whose alternative
-   * was worth something rather than nothing. It passed "fly the family out" —
-   * money and faster development, against an option that only loses — and
-   * one playthrough found it, which is the answer on whether the
-   * softer version was good enough.
+   * A softer version was tried that exempted cards whose alternative was worth
+   * something rather than nothing. It passed "fly the family out" — money and
+   * faster development, against an option that only loses — and one playthrough
+   * found it.
    */
   const freeLunch = options.find(
-    (o) => o.worst >= 0 && options.every((other) => other === o || other.expected < o.expected),
+    (o) =>
+      o.worst >= 0 &&
+      options.every((other) => other === o || (other.expected < o.expected && other.best <= o.expected)),
   );
 
   // A safe option nobody would take against a gamble that cannot lose to it.
@@ -256,11 +258,11 @@ for (const event of EVENTS) {
     (o) =>
       o.gamble &&
       options.some(
-        (other) => other !== o && !other.gamble && Math.abs(o.expected - other.expected) < 2 && o.worst < other.expected,
+        (other) => other !== o && !other.gamble && o.worst < other.expected && o.best <= other.expected,
       ),
   );
 
-  if (spread >= 18) {
+  if (spread >= DOMINATED_AT) {
     counts.dominated += 1;
     line('DOMINATED', `${best.id} is ${spread.toFixed(0)} points clear of ${worstOption.id}`);
   } else if (!anyGamble && spread < 4 && new Set(shapes).size === 1) {

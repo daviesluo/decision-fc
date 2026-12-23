@@ -14,7 +14,7 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#070a09" />
 
     <!--
@@ -178,13 +178,16 @@
       what shows the EEA/UK/Switzerland consent prompt.
 
       **`data-ad-client` and `data-ad-frequency-hint` are load-bearing.** The Ad
-      Placement API reads them off the tag itself; without them `window.adBreak`
-      is never defined and the rewarded replay cannot serve at all. This tag is
+      Placement API reads them off the tag itself. **So are `adBreak` and
+      `adConfig`**: Google's script does not define them, it only reads what they
+      push onto the queue, and without them no replay ever asks for an ad. The
+      game has no sound, which is what `sound: 'off'` tells the network. This tag is
       the only loader on the page — `lib/ad-adsense.ts` adopts it rather than
       appending a second one, and `hasAdNetwork()` applies the same hostname
       test so the overlay never promises a video that cannot arrive. `www` is
-      listed although no such record exists yet: adding one in Cloudflare would
-      otherwise silently turn the ads off on it. Keep the two lists equal —
+      listed although Cloudflare redirects it here (since 2026-12-23): if it were
+      ever served directly, the ads would otherwise be off on it and nothing would
+      say so. Keep the two lists equal —
       `AD_HOSTS` in lib/ad-adsense.ts is the other half.
 
       Auto ads stay OFF in the AdSense dashboard: this game's only ad is the
@@ -201,7 +204,43 @@
         ad.setAttribute('data-ad-client', 'ca-pub-8335081072942378');
         ad.setAttribute('data-ad-frequency-hint', '30s');
         document.head.appendChild(ad);
+        window.adsbygoogle = window.adsbygoogle || [];
+        window.adBreak = window.adConfig = function (o) { window.adsbygoogle.push(o); };
+        window.adConfig({ preloadAdBreaks: 'on', sound: 'off' });
       }
+    </script>
+
+    <!--
+      A script or stylesheet of this build that did not arrive.
+
+      For a few seconds after a deploy the page can be there before the files it
+      names, and a browser may also still hold a "not found" from such a moment.
+      Either way the player looked at the splash for ever. This asks again past
+      the browser's cache until the file is there, which also replaces the bad
+      copy, and then starts the page again: three times at most, counted in the
+      history entry because that survives a reload and leaves nothing behind. A
+      file fetched later, a language, is only replaced: the game is running.
+    -->
+    <script>
+      addEventListener('error', function (event) {
+        var el = event.target;
+        var url = el && (el.src || el.href);
+        if (!url || !/\/assets\/[^/]+\.(js|css)$/.test(url)) return;
+        var starts = el.tagName === 'SCRIPT' || el.rel === 'stylesheet';
+        var times = (history.state && history.state.again) || 0;
+        var left = 10;
+        (function ask() {
+          fetch(url, { cache: 'reload' }).then(function (response) {
+            if (!response.ok) throw response.status;
+            if (!starts || times >= 3) return;
+            history.replaceState({ again: times + 1 }, '');
+            location.reload();
+          }).catch(function () {
+            left -= 1;
+            if (left > 0) setTimeout(ask, 2000);
+          });
+        })();
+      }, true);
     </script>
 
     <!--

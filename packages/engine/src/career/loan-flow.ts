@@ -31,7 +31,7 @@ import {
   roleRank,
   withinOfferReach,
 } from '../model/role.js';
-import { wageOffer } from '../model/finance.js';
+import { netOf, taxRateAt, transferFee, wageOffer } from '../model/finance.js';
 import { clubStature, outbids, type Bid } from '../model/market.js';
 import type {
   CareerState,
@@ -237,7 +237,17 @@ export function tryCloseLoan(state: CareerState, world: World): CareerState | nu
 
   const priced = (club: Club, role: SquadRole, years: number): NonNullable<DecisionOption['offer']> => {
     const wage = wageOffer(rng, player, club, index.leagueOfClub(club.id), role);
-    return { wage, years, fee: 0, signingBonus: 0, releaseClause: null, promisedRole: role };
+    // His club still holds his registration, so it is paid for him. In its own
+    // channel, so the wages above draw what they always drew.
+    const fee = transferFee(
+      rngFor(state.seed, `loan-sale:${state.seasons.length}:${club.id}`),
+      player,
+      contractYears,
+      club,
+      'normal',
+      existing.releaseClause,
+    );
+    return { wage, years, fee, signingBonus: 0, releaseClause: null, promisedRole: role };
   };
 
   // Would he actually play for the parent club now? That is the fork the whole
@@ -404,6 +414,11 @@ export function tryCloseLoan(state: CareerState, world: World): CareerState | nu
     // Not retained: a permanent signing at the club he has just played for
     // sits at the top, because it is the offer the season he just had actually
     // earned him.
+    const signing = priced(
+      loanClub,
+      minRole(loan.guaranteedRole, promisableRole(player, loanClub, index.leagueOfClub(loanClub.id))),
+      4,
+    );
     options.push({
       id: `buyout:${loanClub.id}`,
       labelKey: 'decisions.loan_return.sign_permanently',
@@ -414,15 +429,17 @@ export function tryCloseLoan(state: CareerState, world: World): CareerState | nu
       // him outright ends that obligation, so the permanent deal is written
       // against his ability at the club like any other — otherwise a season on
       // loan bought a star's contract at a club he could not start for.
-      offer: {
-        ...priced(
-          loanClub,
-          minRole(loan.guaranteedRole, promisableRole(player, loanClub, index.leagueOfClub(loanClub.id))),
-          4,
-        ),
-        fee: loan.buyOption ?? 0,
-      },
-      outcomes: [{ labelKey: 'decisions.loan_return.stay_playing', tone: 'positive' }],
+      // The price agreed when he arrived, where one was; what he would fetch
+      // today, where it was not.
+      offer: { ...signing, fee: loan.buyOption ?? signing.fee },
+      // And the card says so, or a star's season on loan turns into a squad
+      // place with nothing on the row to explain it.
+      outcomes: [
+        { labelKey: 'decisions.loan_return.stay_playing', tone: 'positive' },
+        ...(roleRank(signing.promisedRole) < roleRank(loan.guaranteedRole)
+          ? [{ labelKey: 'decisions.loan_return.place_not_kept', tone: 'negative' as const }]
+          : []),
+      ],
     });
   }
 
@@ -645,25 +662,27 @@ export function applyLoanReturn(
     return applyLoan({ ...state, loan: null }, option, world);
   }
 
-  // Signing permanently for the loan club: the buy option becomes a real fee,
-  // and that fee counts toward the Valuation leaderboard like any other.
+  // Signing permanently for the loan club: the fee on the card is recorded like
+  // any other transfer's.
   if (option.id.startsWith('buyout:')) {
     const club = index.club(option.clubId!);
-    // The wage shown on the card is the wage he signs for.
+    // The terms shown on the card are the terms he signs.
     const wage = option.offer?.wage ?? state.contract!.wage;
+    const fee = option.offer?.fee ?? loan.buyOption ?? 0;
     return {
       ...state,
       loan: null,
       contract: {
         clubId: club.id,
         wage,
-        yearsRemaining: 4,
+        yearsRemaining: option.offer?.years ?? 4,
         releaseClause: null,
-        promisedRole: loan.guaranteedRole,
+        promisedRole: option.offer?.promisedRole ?? loan.guaranteedRole,
+        promisedSeason: state.seasons.length,
       },
-      totals: { ...state.totals, transferFees: state.totals.transferFees + (loan.buyOption ?? 0) },
+      totals: { ...state.totals, transferFees: state.totals.transferFees + fee },
       // The fee lands on the season about to be played, like any other signing.
-      pendingFee: loan.buyOption ?? 0,
+      pendingFee: fee,
       lastResult: { key: 'decisions.loan_return.results.signed', tone: 'positive', params: { club: club.id } },
     };
   }
@@ -686,9 +705,20 @@ export function applyLoanReturn(
   const existing = state.contract!;
   const offer = option.offer;
   const renewed = option.id.startsWith('renew:');
+  // New terms carry a bonus and the card prints it, so it is paid here the way
+  // any other signing's is.
+  const bonus = offer?.signingBonus ?? 0;
+  const home = index.leagueOfClub(existing.clubId);
+  const taxRate = taxRateAt(index.club(existing.clubId), index.country(home.countryId));
   return {
     ...state,
     loan: null,
+    cash: state.cash + bonus,
+    totals: {
+      ...state.totals,
+      grossEarnings: state.totals.grossEarnings + bonus,
+      netEarnings: state.totals.netEarnings + netOf(bonus, taxRate),
+    },
     contract: offer
       ? {
           clubId: existing.clubId,
@@ -696,6 +726,7 @@ export function applyLoanReturn(
           yearsRemaining: offer.years,
           releaseClause: offer.releaseClause,
           promisedRole: offer.promisedRole,
+          promisedSeason: state.seasons.length,
         }
       : existing,
     lastResult: {

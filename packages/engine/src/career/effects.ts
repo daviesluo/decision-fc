@@ -16,8 +16,9 @@ export interface Effect {
   /** Signed OVR nudge, spread across position-relevant attributes. */
   overall?: number;
   /**
-   * Ability handed back after the current period — the other half of a card
-   * that costs you something now to pay you later ("learn a new position").
+   * Ability handed back when the coming season ends: the other half of a card
+   * that costs you something now to pay you later. Held on the career as
+   * `CareerState.deferredOverall` and applied by `playSeason`.
    */
   deferredOverall?: number;
   /** OVR penalty that applies to the next season only, then lapses. */
@@ -73,11 +74,13 @@ export interface Effect {
    * decision rather than a free optimisation.
    */
   switchNation?: true;
-  /** Advance a storyline so its later chapters become eligible. */
-  advanceChapter?: string;
   /** Wage multiplier applied to the current contract, e.g. a successful holdout. */
   wageMultiplier?: number;
-  /** Change the player's position; the OVR recalculation is the real cost. */
+  /**
+   * Change the player's position to the one the card names. The rating is
+   * recomputed at the new position, which is the real price, and the card
+   * prints it. See `EventDef.newPosition` for how the position is chosen.
+   */
   changePosition?: boolean;
   /** i18n key summarising what happened, shown on the result card. */
   resultKey: string;

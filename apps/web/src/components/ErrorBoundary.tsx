@@ -55,12 +55,12 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-turf-950 px-7 text-center text-chalk">
         <div>
-          <h1 className="display text-[22px] font-bold uppercase tracking-wide">{copy.title}</h1>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-white/55">{copy.body}</p>
+          <h1 className="display text-title font-bold uppercase tracking-wide">{copy.title}</h1>
+          <p className="mt-2 text-body leading-relaxed text-white/55">{copy.body}</p>
         </div>
         {/* The message is the only clue anyone gets, so it is shown rather than
             swallowed — small, muted, and not the first thing read. */}
-        <p className="num max-w-full truncate text-[10px] text-white/25">{this.state.error.message}</p>
+        <p className="num max-w-full truncate text-micro text-white/55">{this.state.error.message}</p>
         <div className="grid w-full max-w-[300px] gap-2">
           <Button onClick={reload}>{copy.reload}</Button>
           <Button variant="ghost" size="sm" onClick={discard}>

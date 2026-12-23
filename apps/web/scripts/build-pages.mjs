@@ -37,9 +37,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, '..', 'dist');
 const SITE = 'https://decisionfc.com';
 
-/** Escape anything that reaches HTML from the content files. */
-const esc = (s) =>
-  String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/**
+ * Escape anything that reaches HTML from the content files.
+ *
+ * Throws on anything that is not text. A field the content file spells
+ * differently used to arrive here as `undefined` and be printed as the word,
+ * thirteen times on a page that was live for weeks.
+ */
+const esc = (s) => {
+  if (typeof s !== 'string' || s === '') throw new Error(`build-pages: a page is missing a field (got ${String(s)})`);
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+};
 
 /**
  * The shared shell. Deliberately its own small stylesheet rather than the app's:
@@ -47,13 +55,14 @@ const esc = (s) =>
  * four hundred words would be both slow and pointless. Nothing here needs
  * JavaScript at all.
  */
-function render(page, altHref) {
+function render(page, pair) {
   // Slashed. Cloudflare serves `<slug>/index.html` at `/<slug>/` and answers the
   // unslashed form with a 307, so publishing the unslashed one made every
   // canonical, every hreflang and every internal link point at a redirect.
   const canonical = `${SITE}/${page.slug}/`;
   const isZh = page.lang.startsWith('zh');
   const playHref = isZh ? '/zh/' : '/';
+  const altHref = isZh ? pair.en : pair.zh;
 
   const faqSchema = {
     '@context': 'https://schema.org',
@@ -79,9 +88,9 @@ function render(page, altHref) {
 <title>${esc(page.title)}</title>
 <meta name="description" content="${esc(page.description)}" />
 <link rel="canonical" href="${canonical}" />
-<link rel="alternate" hreflang="en" href="${SITE}/football-career-games/" />
-<link rel="alternate" hreflang="zh-Hans" href="${SITE}/zh/football-career-games/" />
-<link rel="alternate" hreflang="x-default" href="${SITE}/football-career-games/" />
+<link rel="alternate" hreflang="en" href="${SITE}${pair.en}" />
+<link rel="alternate" hreflang="zh-Hans" href="${SITE}${pair.zh}" />
+<link rel="alternate" hreflang="x-default" href="${SITE}${pair.en}" />
 <meta property="og:type" content="article" />
 <meta property="og:title" content="${esc(page.title)}" />
 <meta property="og:description" content="${esc(page.description)}" />
@@ -128,10 +137,16 @@ function render(page, altHref) {
   <p class="note">${esc(page.comparisonNote)}</p>
   ${page.comparison
     .map(
+      // Two shapes of card. A comparison sets the other game beside this one; a
+      // guide says what a kind of game is and who it suits, with no "this" in it.
       (c) => `<div class="card">
     <h3>${esc(c.name)}</h3>
-    <p><span class="label">${isZh ? '它' : 'It'}</span> ${esc(c.them)}</p>
-    <p><span class="label">${isZh ? '这个' : 'This'}</span> ${esc(c.us)}</p>
+    ${
+      'them' in c
+        ? `<p><span class="label">${isZh ? '它' : 'It'}</span> ${esc(c.them)}</p>
+    <p><span class="label">${isZh ? '这个' : 'This'}</span> ${esc(c.us)}</p>`
+        : `<p>${esc(c.what)}</p>`
+    }
     <p>${esc(c.who)}</p>
   </div>`,
     )
@@ -162,11 +177,12 @@ const built = [];
 
 for (const file of files) {
   const page = JSON.parse(readFileSync(join(dir, file), 'utf8'));
-  const isZh = page.lang.startsWith('zh');
-  const alt = isZh ? '/football-career-games/' : '/zh/football-career-games/';
+  // A page and its translation share a slug, the Chinese one under /zh.
+  const base = page.slug.replace(/^zh\//, '');
+  const pair = { en: `/${base}/`, zh: `/zh/${base}/` };
   const out = join(dist, page.slug);
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'index.html'), render(page, alt));
+  writeFileSync(join(out, 'index.html'), render(page, pair));
   built.push(page.slug);
 }
 

@@ -37,7 +37,7 @@ against, because the Chinese words only existed inside a JavaScript bundle.
 | | |
 |---|---|
 | `robots.txt` | A real file. Allows everything worth crawling, names the Chinese engines individually, and explicitly welcomes assistant crawlers — see §4 |
-| `sitemap.xml` | A real file, all four URLs, with `hreflang` pairs — every one of them the **slashed** form, which is what Cloudflare answers 200 for. Publishing the unslashed form pointed every canonical and every `hreflang` at a 307, and `tools/seo.mjs` now fails the build if that comes back |
+| `sitemap.xml` | A real file, all nine URLs, with `hreflang` pairs — every one of them the **slashed** form, which is what Cloudflare answers 200 for. Publishing the unslashed form pointed every canonical and every `hreflang` at a 307, and `tools/seo.mjs` now fails the build if that comes back |
 | `llms.txt` | Written for assistants rather than for people: what the game is, what is in it, and the phrases someone would actually use to ask for it |
 | The boot screen | `#root` now contains a real heading, a lede and five lines about the game, styled inline so it is never unstyled text. React replaces it on mount, so it is also the splash a player sees for the first few hundred milliseconds — it was a blank screen before |
 | `/zh` | A **real prerendered page**, built by `apps/web/scripts/prerender.mjs`, with its own title, description and visible Chinese copy. Landing on it opens the game in Chinese, and switching language moves the URL |
@@ -169,24 +169,16 @@ visit. Anything genuine helps, and these cost nothing:
 One real link from a site people already visit is worth more than every meta tag
 on this page.
 
-### 3.5 `www.decisionfc.com` does not resolve
+### 3.5 `www.decisionfc.com` redirects to the apex
 
-Checked on 2026-08-05: the apex serves the site, and **`www` has no DNS record
-at all** — a browser typing it gets a connection failure, not a redirect. The
-apex is attached through the Cloudflare dashboard rather than a `routes` block
-in `wrangler.jsonc`, and the `www` hostname was never added alongside it.
-
-Not the reason the site is not indexed — nothing published by this site ever
-names the `www` form, so no crawler is being sent there. It is worth fixing
-anyway, because people type it, other people link it, and a dead hostname on the
-brand is the kind of thing that reads as an abandoned site.
-
-Cloudflare → the domain → **DNS** → add a `CNAME` for `www` pointing at
-`decisionfc.com`, proxied; then **Rules → Redirect Rules** → redirect
-`www.decisionfc.com/*` to `https://decisionfc.com/$1` with a **301**. A redirect
-rather than a second copy of the site: two hostnames serving identical pages is
-a duplicate-content problem, and a 301 hands every signal to the apex, which is
-the hostname every canonical on this site already names.
+Until 2026-12-23 `www` had no DNS record, so a browser typing it got a
+connection failure, which on the brand's own name reads as an abandoned site.
+Now Cloudflare holds a proxied `CNAME` from `www` to `decisionfc.com` and a
+**Redirect Rule** that sends `https://www.decisionfc.com/*` to the same path on
+the apex with a **301**, query string kept. A redirect rather than a second copy
+of the site: two hostnames serving identical pages is a duplicate-content
+problem, and a 301 hands every signal to the apex, which is the hostname every
+canonical on this site already names.
 
 ## 4. Being recommended by assistants
 

@@ -9,7 +9,7 @@
 
 import type { Club, League, Player, SeasonStats, SquadRole } from '../types.js';
 import { clamp, float, gaussian, poisson, remap, type Rng } from '../rng.js';
-import { appearanceRange } from '../model/role.js';
+import { appearanceRange, minutesPerAppearance } from '../model/role.js';
 import { positionGroup } from '../model/attributes.js';
 
 /** Matches in a full domestic season, plus cup and continental fixtures. */
@@ -41,6 +41,11 @@ export interface SeasonSimInput {
   continentalRounds: number;
   /** Temporary rating penalty from events, e.g. mental pressure. */
   temporaryDelta: number;
+  /**
+   * He decided a final from the spot this season, so he played at least once
+   * whatever the injury took.
+   */
+  playedAFinal: boolean;
   /**
    * His very first season as a professional, at any club.
    *
@@ -75,8 +80,11 @@ export function simulateSeason(rng: Rng, input: SeasonSimInput): SeasonStats {
       clamp(Math.round(float(rng, low, high) * availability), low, high)
     : Math.min(
         fixtures,
-        Math.max(0, Math.round(float(rng, low, high) * clubFactor * availability)),
+        Math.max(input.playedAFinal ? 1 : 0, Math.round(float(rng, low, high) * clubFactor * availability)),
       );
+  // Full matches he was on the pitch for, which is what he scores and tackles
+  // in. The appearances column still counts every time he came on.
+  const matches = appearances * minutesPerAppearance(role, group === 'GK');
 
   const effectiveOverall = player.overall + input.temporaryDelta;
 
@@ -93,9 +101,9 @@ export function simulateSeason(rng: Rng, input: SeasonSimInput): SeasonStats {
 
   // Each factor is capped near 1.4× so the three cannot compound into fiction.
   const goalLambda =
-    (GOAL_RATE[group] ?? 0.09) * appearances * (0.5 + shooting) * (1 + edge * 0.3) * squadFactor;
+    (GOAL_RATE[group] ?? 0.09) * matches * (0.5 + shooting) * (1 + edge * 0.3) * squadFactor;
   const assistLambda =
-    (ASSIST_RATE[group] ?? 0.09) * appearances * (0.55 + creativity * 0.9) * (1 + edge * 0.22) * squadFactor;
+    (ASSIST_RATE[group] ?? 0.09) * matches * (0.55 + creativity * 0.9) * (1 + edge * 0.22) * squadFactor;
 
   // Consistency is a per-season form swing around a FIXED expectation: low
   // consistency means bigger hot and cold streaks, never a different career
@@ -122,7 +130,7 @@ export function simulateSeason(rng: Rng, input: SeasonSimInput): SeasonStats {
     group,
     position: player.position,
     attributes: player.attributes,
-    appearances,
+    matches,
     clubReputation: club.reputation,
     edge,
   });
@@ -133,6 +141,7 @@ export function simulateSeason(rng: Rng, input: SeasonSimInput): SeasonStats {
     goals,
     assists,
     appearances,
+    matches,
     cleanSheets,
     consistency: player.hidden.consistency,
   });
@@ -161,12 +170,12 @@ function detailStats(
     group: string;
     position: string;
     attributes: Player['attributes'];
-    appearances: number;
+    matches: number;
     clubReputation: number;
     edge: number;
   },
 ): Omit<SeasonStats, 'appearances' | 'goals' | 'assists' | 'cleanSheets' | 'rating'> {
-  const { group, attributes, appearances: apps } = input;
+  const { group, attributes, matches: apps } = input;
   const scale = (base: number, attribute: number) =>
     Math.round(apps * base * (0.7 + (attribute / 100) * 0.9) * (0.85 + rng() * 0.3));
 
@@ -222,11 +231,14 @@ function computeRating(
     goals: number;
     assists: number;
     appearances: number;
+    matches: number;
     cleanSheets: number;
     consistency: number;
   },
 ): number {
-  const per90 = input.appearances > 0 ? (input.goals + input.assists * 0.7) / input.appearances : 0;
+  // Per match played, so twenty good minutes a week rate as good and not as
+  // half of a quiet ninety.
+  const per90 = input.matches > 0 ? (input.goals + input.assists * 0.7) / input.matches : 0;
   const contribution =
     input.group === 'ATT' ? per90 * 1.25 :
     input.group === 'MID' ? per90 * 1.85 :

@@ -107,7 +107,7 @@ roll, and the odds check below counts only those.
 
 Growth comes in two-year cycles, drawn by age and by talent profile (early,
 normal or late developer), then scaled by coaching, form, minutes played, staff
-and lifestyle within fixed bounds. Decline is never amplified. Injuries have a
+and lifestyle within fixed bounds. Part of a point is kept for the next season. Decline is never amplified. Injuries have a
 seasonal risk set by age and by how injury-prone the player is; the type is
 drawn by weight and the time out from that type's range.
 
@@ -120,37 +120,41 @@ if a checked number leaves its band.
   80 times has to land within four standard errors of its printed odds. Four
   rather than three, because 36 gambles are tested at once and at three a
   correct build failed too often. Pooled over all 41 gambles, the same rolls
-  land 0.2 points above their printed odds (z = 0.68), and the build fails
-  beyond three standard errors. Counting the 2.7% of rolls the mercy rule
-  decides would put that at 1.3 points (z = 4.1), which no single card's check
-  can see. The build also fails if any career sees four failed gambles in a
+  land 0.2 points above their printed odds (z = 0.51), and the build fails
+  beyond three standard errors. The 4.4% of rolls the mercy rule decides are
+  left out. The build also fails if any career sees four failed gambles in a
   row; the longest run is three.
+- **A gamble is a choice.** The same 1,600 careers are played twice, once taking
+  every gamble and once refusing every one. The two finish 0.5% apart, and the
+  build fails beyond 10%. It was 45% until I measured what each thing on a card
+  is worth at the end of a career and repriced all of them.
 - **Skill against luck.** Five fixed strategies play the same 1,600 starting
   worlds. Choice is the median gap between the best and the worst strategy on
-  the same world: 1,339 points of legacy score. Luck is how far one strategy's
-  careers spread across worlds, from the 10th to the 90th percentile: 3,182
+  the same world: 1,374 points of legacy score. Luck is how far one strategy's
+  careers spread across worlds, from the 10th to the 90th percentile: 3,189
   points. Choice is about 30% of the two together. The best strategy beats
-  random play on 70% of worlds, and the build fails if choice's share drops
+  random play on 60% of worlds, and the build fails if choice's share drops
   below 22%. The target was 40%, and it is missed.
 - **Every option does what it says.** Every option of every card in 83 careers
   is applied to a copy of the career. An option that names a club has to put
   you there, and one that prints a wage or a contract length has to deliver at
   least that. A second sweep of 250 careers checks that every card has two or
-  three different options.
+  three different options, and a test holds each printed line (ability, role,
+  position, money) to the number that then moves.
 - **A fair start.** Each position's output is scored against what a typical
   career in that shirt produces. The gap between the best and the worst
-  position's median score fell from 101% to 46% over 1,000 careers a position
-  (37% at the 250 the build plays), and the build fails above 60%.
+  position's median score fell from 101% to 26% over 1,000 careers a position
+  (the same at the 250 the build plays), and the build fails above 60%.
 - **The numbers I hold it to**, from 20,000 careers played with random choices:
 
   | Check | Target | Now |
   |---|---|---|
-  | Median peak rating | 79 to 83 | 81 |
-  | Careers that peak at 90 or above | 3% to 8% | 5.0% |
+  | Median peak rating | 79 to 83 | 80 |
+  | Careers that peak at 90 or above | 3% to 8% | 6.5% |
   | Median age at peak | 26 to 30 | 28 |
   | Retirement age | 35 or later | earliest 35, median 37 |
   | Endings no career can reach | none | 0 of 25\* |
-  | The two most common endings, together | 30% at most | 33.8% |
+  | The two most common endings, together | 30% at most | 34.9% |
 
   \* From the fairness sweep's 5,000 careers, half of them played by a player
   who stays whenever he can. Random play never stays at one club long enough

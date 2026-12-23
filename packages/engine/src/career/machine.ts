@@ -16,8 +16,11 @@ import {
   EMPTY_MODIFIERS,
   EMPTY_TOTALS,
   MANAGER_STYLES,
+  MONTHS,
   PACE_DECISIONS,
   PACE_EFFECT_SCALE,
+  PACE_GROWTH,
+  START_YEAR,
   WINDOW_SPREAD,
   type CareerState,
   type Club,
@@ -29,13 +32,16 @@ import {
   type League,
   type Pace,
   type ManagerStyle,
+  type Month,
+  type OutcomeHint,
   type Player,
+  type Position,
   type SeasonRecord,
   type SquadRole,
   type World,
 } from '../types.js';
 import { chance, clamp, float, int, rngFor, weightedPick, type Rng } from '../rng.js';
-import { applyArchetype, computeOverall, startingAttributes } from '../model/attributes.js';
+import { applyArchetype, computeOverall, overallAt, startingAttributes } from '../model/attributes.js';
 import {
   coachingMultiplier,
   developPlayer,
@@ -48,6 +54,7 @@ import {
   determineRole,
   shiftRole,
   adjacentPositions,
+  deeperPositions,
   isRealisticTarget,
   minRole,
   promisableRole,
@@ -80,9 +87,10 @@ import {
   marketValue,
   netOf,
   roundMoney,
+  taxRateAt,
   trainingGrowthMultiplier,
   trainingInjuryMultiplier,
-  ventureReturn,
+  transferFee,
 } from '../model/finance.js';
 import { EMPTY_STATS, addStats, simulateSeason } from '../sim/season.js';
 import { continentalEntry, simulateTrophies, trophyField } from '../sim/trophies.js';
@@ -92,6 +100,7 @@ import { generateHeadlines } from '../sim/media.js';
 import { buildSquad } from '../sim/squad.js';
 import { eligibleEvents, type EventContext, type EventDef, EVENTS } from './events.js';
 import type { Effect } from './effects.js';
+import { applyAbility, nudgeOverall } from './ability.js';
 import { describeEffect } from './consequences.js';
 import {
   CARD_SLOTS,
@@ -108,7 +117,6 @@ import { applyLoan, applyLoanReturn, tryCloseLoan, tryOfferLoan } from './loan-f
 import { finishCareer, maybeRetire, MIN_RETIREMENT_AGE } from './ending.js';
 
 const START_AGE = 16;
-const START_YEAR = 2026;
 /**
  * The most overall a single season may cost — the ageing curve and a lasting
  * injury together. The curve alone is bounded in `growth.ts`; this bounds the
@@ -134,7 +142,7 @@ export function createCareer(seed: string, pace: Pace): CareerState {
     contract: null,
     loan: null,
     developmentCycle: null,
-    investments: { trainingStaff: 0, lifestyle: 0, ventures: 0 },
+    investments: { trainingStaff: 0, lifestyle: 0 },
     cash: 0,
     seasons: [],
     totals: { ...EMPTY_TOTALS },
@@ -145,7 +153,6 @@ export function createCareer(seed: string, pace: Pace): CareerState {
     recentSeasons: [],
     modifiers: { ...EMPTY_MODIFIERS },
     seenEvents: [],
-    chapters: {},
     redStreak: 0,
     retirement: null,
   };
@@ -193,7 +200,6 @@ export function selectIdentity(state: CareerState, input: IdentityInput, world: 
         95,
       ),
     },
-    personality: rollPersonality(rng),
     dopingBan: false,
     overall: computeOverall(attributes, input.position),
     marketValue: 0,
@@ -218,28 +224,35 @@ export function selectIdentity(state: CareerState, input: IdentityInput, world: 
   };
 }
 
-function rollPersonality(rng: Rng): Player['personality'] {
-  const options: Player['personality'][] = [
-    'model_professional', 'perfectionist', 'resolute', 'maverick',
-    'leader', 'loner', 'fragile', 'party_animal',
-    'loyalist', 'mercenary', 'reserved', 'media_darling',
-  ];
-  return options[int(rng, 0, options.length - 1)]!;
+/**
+ * Whether the season about to be played is the one the contract's promise
+ * covers: his first at the club, or the first under terms he has just signed.
+ */
+function promiseHolds(state: CareerState, clubId: string): boolean {
+  return (
+    countSeasonsAtClub(state.seasons, clubId) === 0 || state.contract?.promisedSeason === state.seasons.length
+  );
 }
 
 /**
  * Where he stands at the club he is at, right now.
  *
- * The last season he actually played there is the honest answer — it is the
- * one the club and the player both saw. Straight after a move there is no such
- * season, and then the contract's promise is what he has been told he is, which
- * is exactly what a real player would tell you in August.
+ * Two answers, because a year has two halves. In the summer it is the last
+ * season he played there, the one the club and the player both saw. Once a card
+ * from the season itself is on the table it is the standing that season is being
+ * played on, the same one the card was dealt against: a header reading last
+ * year's role called a player a regular starter above a card about his not
+ * having made the squad since September.
+ *
+ * Straight after a move there is no season to read, and then the contract's
+ * promise is what he has been told he is.
  *
  * Returns null only before the first contract exists.
  */
-export function currentRole(state: CareerState): SquadRole | null {
+export function currentRole(state: CareerState, world: World): SquadRole | null {
   const clubId = state.loan?.clubId ?? state.contract?.clubId ?? null;
   if (!clubId) return null;
+  if (state.pending?.kind === 'career_event') return seasonRole(state, world);
   const last = state.seasons[state.seasons.length - 1];
   if (last && last.clubId === clubId) return last.role;
   return state.loan?.guaranteedRole ?? state.contract?.promisedRole ?? null;
@@ -304,7 +317,7 @@ export function decide(state: CareerState, optionId: string, world: World): Care
     }
   }
 
-  return progress(next, world);
+  return progress(withPeaks(next), world);
 }
 
 // ---------------------------------------------------------------------------
@@ -347,6 +360,7 @@ function applyAcademy(state: CareerState, option: DecisionOption, world: World):
      * three-to-eight games.
      */
     promisedRole: 'fringe',
+    promisedSeason: 0,
   };
 
   const player = state.player!;
@@ -387,23 +401,16 @@ function applyTransfer(state: CareerState, option: DecisionOption, world: World)
         yearsRemaining: offer.years,
         releaseClause: offer.releaseClause,
         promisedRole: offer.promisedRole,
+        promisedSeason: state.seasons.length,
       }
-    : {
-        clubId: club.id,
-        wage: state.contract?.wage ?? 1000,
-        // A first youth deal is long — four years, which is what an academy
-        // signs a sixteen-year-old to. Two meant his contract ran out at
-        // eighteen, which is both wrong and the exact age the loan window opens:
-        // a deal with one year left cannot be loaned out (see
-        // `LOAN_MIN_CONTRACT_YEARS`), so the short academy contract was quietly
-        // cancelling the loan chapter as well as producing an expiry card.
-        yearsRemaining: ACADEMY_CONTRACT_YEARS,
-        releaseClause: null,
-        promisedRole: minRole('squad', promisableRole(player, club, league, countSeasonsAtClub(state.seasons, club.id))),
-      };
+    : // Nothing on the table means nothing changes: the wage, the length and the
+      // place he was promised all stand. This wrote a fresh four-year deal, so
+      // "your current contract runs on" was a free extension at any age.
+      { ...state.contract!, yearsRemaining: Math.max(1, state.contract!.yearsRemaining) };
 
   const bonus = offer?.signingBonus ?? 0;
   const fee = isMove ? offer?.fee ?? 0 : 0;
+  const taxRate = taxRateAt(club, index.country(league.countryId));
 
   return {
     ...state,
@@ -413,9 +420,31 @@ function applyTransfer(state: CareerState, option: DecisionOption, world: World)
     runningDown: false,
     cash: state.cash + bonus,
     player: { ...player, marketValue: marketValue(player, league.strength) },
-    totals: { ...state.totals, transferFees: state.totals.transferFees + fee },
+    totals: {
+      ...state.totals,
+      transferFees: state.totals.transferFees + fee,
+      // A signing bonus is money the career was paid, so the wealth board counts
+      // it. Running a deal down is sold on that bonus and it reached no board.
+      grossEarnings: state.totals.grossEarnings + bonus,
+      netEarnings: state.totals.netEarnings + netOf(bonus, taxRate),
+    },
     // Fee is attributed to the season about to be played.
-    modifiers: { ...state.modifiers, forcedTransfer: false },
+    modifiers: {
+      ...state.modifiers,
+      forcedTransfer: false,
+      // What the last manager made of him, and what the last club was chasing,
+      // stay behind. Carried over, a rung lost on one card came off the role
+      // the next card had just promised.
+      ...(isMove
+        ? {
+            roleOverride: null,
+            roleShift: 0,
+            leagueTrophyMultiplier: 1,
+            cupTrophyMultiplier: 1,
+            continentalTrophyMultiplier: 1,
+          }
+        : {}),
+    },
     lastResult: {
       // Three outcomes, not two: a move joins, a renewal is signed, and "stay
       // on the deal I have" is neither — the last used to report "you put pen
@@ -440,11 +469,11 @@ function applySpending(state: CareerState, option: DecisionOption): CareerState 
   switch (option.id) {
     case 'spend:training':
       investments.trainingStaff = clamp(investments.trainingStaff + 1, 0, 3);
-      key = 'decisions.spending.results.training';
+      key = `decisions.spending.results.${state.investments.trainingStaff > 0 ? 'training_more' : 'training'}`;
       break;
     case 'spend:lifestyle':
       investments.lifestyle = clamp(investments.lifestyle + 1, 0, 3);
-      key = 'decisions.spending.results.lifestyle';
+      key = `decisions.spending.results.${state.investments.lifestyle > 0 ? 'lifestyle_more' : 'lifestyle'}`;
       break;
     default:
       break;
@@ -525,6 +554,10 @@ function applyCareerEvent(
     `events.${eventId}.results.${outcome.effect.resultKey}`,
     typeof decision.params?.newCountry === 'string' ? decision.params.newCountry : null,
     resultParams(decision),
+    typeof decision.params?.newPosition === 'string'
+      ? (decision.params.newPosition as Position)
+      : // A card left open by a save from before the position was on it.
+        (adjacentPositions(state.player!.position)[0] ?? null),
   );
 }
 
@@ -553,33 +586,19 @@ function resultParams(decision: Decision): Record<string, string | number> | und
  *   carried on the decision so the player could read it before choosing.
  * @param params slots the result sentence may name — the tournament, the
  *   trophy, the month the card was stamped with.
+ * @param newPosition the position the card named, carried the same way.
  */
-function applyEffect(
+export function applyEffect(
   state: CareerState,
   effect: Effect,
   world: World,
   resultKey: string,
   newCountry: string | null = null,
   params: Record<string, string | number> | undefined = undefined,
+  newPosition: Position | null = null,
 ): CareerState {
-  let player = state.player!;
   const index = indexWorld(world, state.leagueMoves, state.managerChanges);
-  const rng = rngFor(state.seed, `effect:${state.step}`);
-
-  if (effect.overall) player = nudgeOverall(player, effect.overall);
-  if (effect.attributes) {
-    const attributes = { ...player.attributes };
-    for (const [key, delta] of Object.entries(effect.attributes)) {
-      const k = key as keyof typeof attributes;
-      attributes[k] = clamp(attributes[k] + (delta ?? 0), 1, 99);
-    }
-    player = { ...player, attributes, overall: computeOverall(attributes, player.position) };
-  }
-  if (effect.changePosition) {
-    const options = adjacentPositions(player.position);
-    const target = options[int(rng, 0, Math.max(0, options.length - 1))];
-    if (target) player = { ...player, position: target, overall: computeOverall(player.attributes, target) };
-  }
+  let player = applyAbility(state.player!, effect, newPosition);
   if (effect.dopingBan) player = { ...player, dopingBan: true };
   if (effect.switchNation && newCountry) player = { ...player, countryId: newCountry };
 
@@ -603,12 +622,14 @@ function applyEffect(
   if (effect.forceCallUp) modifiers.forceCallUp = true;
   if (effect.skipCallUp) modifiers.skipCallUp = true;
 
-  const chapters = { ...state.chapters };
-  if (effect.advanceChapter) chapters[effect.advanceChapter] = (chapters[effect.advanceChapter] ?? 0) + 1;
 
   let contract = state.contract;
   if (effect.wageMultiplier && contract) {
-    contract = { ...contract, wage: roundMoney(contract.wage * effect.wageMultiplier) };
+    // A small rise on a small wage rounded back to the wage he already had, so
+    // the card said 4% and the header never moved.
+    const moved = contract.wage * effect.wageMultiplier;
+    const rounded = roundMoney(moved);
+    contract = { ...contract, wage: rounded === contract.wage ? Math.round(moved / 10) * 10 : rounded };
   }
 
   // Keep market value honest after any ability change.
@@ -635,7 +656,6 @@ function applyEffect(
     player,
     contract,
     modifiers,
-    chapters,
     cash: Math.max(0, state.cash + (effect.cash ?? 0)),
     totals: earned > 0
       ? {
@@ -644,23 +664,38 @@ function applyEffect(
           netEarnings: state.totals.netEarnings + earned,
         }
       : state.totals,
+    // Everything stops at a ban, the rest of this season's cards included.
+    cardsRemaining: effect.suspended ? 0 : state.cardsRemaining,
     lastResult: { key: resultKey, tone: effect.resultTone, ...(params ? { params } : {}) },
   };
+  if (effect.deferredOverall) next.deferredOverall = (state.deferredOverall ?? 0) + effect.deferredOverall;
   // A key-moment trophy is decided exactly once.
   delete next.pendingTrophy;
   return next;
 }
 
 /**
- * Spread an OVR-denominated change across the attributes the position cares
- * about, so the rating moves by roughly the stated amount without flattening
- * the player's profile.
+ * The best he has ever been, and the most he has ever been worth.
+ *
+ * Both were read once a season, after the season had aged him, so a rating or a
+ * price the header had shown all year was missing from the board it is ranked
+ * on: 17% of real careers peaked in value higher than the number recorded.
+ * Called wherever either can move.
  */
-function nudgeOverall(player: Player, delta: number): Player {
-  const attributes = { ...player.attributes };
-  const keys = Object.keys(attributes) as (keyof typeof attributes)[];
-  for (const key of keys) attributes[key] = clamp(attributes[key] + delta, 1, 99);
-  return { ...player, attributes, overall: computeOverall(attributes, player.position) };
+function withPeaks(state: CareerState): CareerState {
+  const player = state.player;
+  if (!player) return state;
+  const { peakOverall, peakMarketValue } = state.totals;
+  if (player.overall <= peakOverall && player.marketValue <= peakMarketValue) return state;
+  return {
+    ...state,
+    totals: {
+      ...state.totals,
+      peakOverall: Math.max(peakOverall, player.overall),
+      peakMarketValue: Math.max(peakMarketValue, player.marketValue),
+      ...(player.marketValue > peakMarketValue ? { peakMarketAge: player.age } : {}),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -668,7 +703,7 @@ function nudgeOverall(player: Player, delta: number): Player {
 // ---------------------------------------------------------------------------
 
 /** Run the career forward until it needs the player again, or it ends. */
-function progress(state: CareerState, world: World): CareerState {
+export function progress(state: CareerState, world: World): CareerState {
   let current = state;
   // The bound is a safety net against a content bug producing an endless loop;
   // a full career is around 25 iterations.
@@ -759,7 +794,9 @@ function scaleEffectToPace(effect: Effect, pace: Pace): Effect {
 
   const step = (value: number | undefined): number | undefined => {
     if (value === undefined || value === 0) return value;
-    const scaled = Math.round(value * scale);
+    // Rounded on the size, not the signed number: `Math.round(-1.5)` is −1, and
+    // a half-point would otherwise always fall in the player's favour.
+    const scaled = Math.sign(value) * Math.round(Math.abs(value) * scale);
     // Never round a real consequence away to nothing.
     return scaled === 0 ? Math.sign(value) : scaled;
   };
@@ -828,7 +865,10 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
   // Pre-run next season's trophy engine on the exact channel playSeason will
   // use: whatever it says the club goes on to win is what a key-moment card
   // can put on the line. Same channel, same modifiers ⇒ same answer.
-  const preview = simulateTrophies(rngFor(state.seed, `season:${state.seasons.length}:trophies`), {
+  // Asked only when this is the last card before the season is played. A card
+  // after it could change what the preview was told, and the final he scored in
+  // would then be a final his club never reached.
+  const preview = state.cardsRemaining > 1 ? null : simulateTrophies(rngFor(state.seed, `season:${state.seasons.length}:trophies`), {
     club,
     league,
     modifiers: state.modifiers,
@@ -848,7 +888,7 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
   });
   const pendingTrophy =
     (['continental_elite', 'continental_secondary', 'league', 'domestic_cup'] as const).find((t) =>
-      preview.trophies.includes(t),
+      preview?.trophies.includes(t),
     ) ?? null;
 
   const context: EventContext = {
@@ -857,23 +897,51 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
     league,
     country,
     world,
-    role: lastSeason?.role ?? contract.promisedRole,
+    role: seasonRole(state, world),
+    roleWith: (effect, after) =>
+      seasonRole(
+        {
+          ...state,
+          player: after,
+          modifiers: {
+            ...state.modifiers,
+            roleOverride: effect.role ?? state.modifiers.roleOverride,
+            roleShift: state.modifiers.roleShift + (effect.roleShift ?? 0),
+          },
+        },
+        world,
+      ),
     seasonsAtClub: countSeasonsAtClub(state.seasons, club.id),
+    seasonsInCountry: state.seasons.filter((s) => index.league(s.leagueId).countryId === league.countryId).length,
+    onLoan: state.loan !== null,
+    taxRate: taxRateAt(club, index.country(league.countryId)),
     lastSeason,
     seasonIndex: state.seasons.length,
     seasonYear: START_YEAR + state.seasons.length,
     runningDown: state.runningDown === true,
     cash: state.cash,
-    chapters: state.chapters,
     wage: contract.wage,
     squad: buildSquad(world, club, state.year, 4),
     pendingTrophy,
     joinTargets: resolveJoinTargets(state, world, index, club, league),
     capped: state.seasons.some((s) => s.nationalStats !== null),
-    switchTo: switchableNation(world, country),
+    switchTo: switchableNation(rngFor(state.seed, 'switch-nation'), world, country),
+    newPosition: {
+      any: positionMove(rngFor(state.seed, `position-any:${state.step}`), player, adjacentPositions(player.position)),
+      deeper: positionMove(
+        rngFor(state.seed, `position-deeper:${state.step}`),
+        player,
+        deeperPositions(player.position),
+      ),
+    },
   };
 
-  const pool = eligibleEvents(context, state.seenEvents);
+  const eligible = eligibleEvents(context, state.seenEvents);
+  // A card whose month has already gone by this season waits for a later one.
+  // The first of two is kept to the autumn while the deck allows it, so that
+  // there is a season left for the second.
+  const early = eligible.filter((e) => monthsLeft(e, state, true).length > 0);
+  const pool = early.length > 0 ? early : eligible.filter((e) => monthsLeft(e, state, false).length > 0);
   if (pool.length === 0) return null;
 
   const rng = rngFor(state.seed, `event-pick:${state.step}:${state.seasons.length}`);
@@ -889,14 +957,32 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
    * are one long auction, and the deck should still be able to say so.
    */
   const windowJustClosed = state.lastWindowSeason === state.seasons.length;
-  const event = weightedPick(rng, pool, (e) =>
-    windowJustClosed && e.options.some((o) => o.outcomes.some((x) => x.effect.joinClub))
-      ? e.weight * 0.25
-      : e.weight,
-  );
+  let event: EventDef | null = null;
+  let decision: Decision | null = null;
+  const candidates = [...pool];
+  while (decision === null) {
+    event =
+      weightedPick(rng, candidates, (e) => (windowJustClosed && cardMovesHim(e) ? e.weight * 0.25 : e.weight)) ??
+      null;
+    if (!event) return null;
+    const month = pickMonth(rngFor(state.seed, `event-month:${state.step}:${event.id}`), event, state);
+    const built = buildEventDecision(event, context, state.step, state.pace, month);
+    /*
+     * Every outcome that does something has to be able to say what.
+     *
+     * "Fewer minutes" means nothing to a player already at the end of the
+     * bench, and a card whose bad branch prints no line reads as a card with no
+     * bad branch. Those are the card for a different player, so this one is
+     * dealt another.
+     */
+    if (built.options.every((o, i) => o.outcomes.every((x, j) => saysWhatItDoes(event!.options[i]!.outcomes[j]!.effect, x)))) {
+      decision = built;
+    } else {
+      candidates.splice(candidates.indexOf(event), 1);
+    }
+  }
   if (!event) return null;
-
-  const decision = buildEventDecision(event, context, state.step, state.pace);
+  const dealt = event;
 
   // Price any inline club move now, so the card shows a real destination with
   // real terms and the apply step honours exactly what was shown. A move whose
@@ -904,14 +990,14 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
   // choice of where, not a single door. The card stays within its three-option
   // budget because the destinations fill only the slots the card has spare.
   const staying = decision.options.filter(
-    (o) => !event.options.find((d) => `${event.id}:${d.id}` === o.id)?.outcomes[0]?.effect.joinClub,
+    (o) => !dealt.options.find((d) => `${dealt.id}:${d.id}` === o.id)?.outcomes[0]?.effect.joinClub,
   ).length;
   const moveBudget = Math.max(1, CARD_SLOTS - staying);
   const offerRng = rngFor(state.seed, `event-join:${state.step}:${event.id}`);
   const expanded: DecisionOption[] = [];
 
   for (const option of decision.options) {
-    const def = event.options.find((o) => `${event.id}:${o.id}` === option.id);
+    const def = dealt.options.find((o) => `${dealt.id}:${o.id}` === option.id);
     const kind = def?.outcomes[0]?.effect.joinClub;
     if (!kind) {
       expanded.push(option);
@@ -989,7 +1075,20 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
           // most often.
           wage,
           years: contractYearsFor(offerRng, player.age),
-          fee: 0,
+          /*
+           * He is under contract, so somebody pays for him. These moves were
+           * the only ones in the game that cost nothing, and they are one in
+           * four of all transfers, so the card said "Free" and the career's
+           * total in fees was short by every one of them.
+           */
+          fee: transferFee(
+            rngFor(state.seed, `event-fee:${state.step}:${targetId}`),
+            player,
+            contract.yearsRemaining,
+            index.club(targetId),
+            'normal',
+            contract.releaseClause,
+          ),
           signingBonus: 0,
           releaseClause: null,
           promisedRole,
@@ -1011,6 +1110,7 @@ function tryBuildEventDecision(state: CareerState, world: World): CareerState | 
     cardsRemaining: state.cardsRemaining - 1,
     seenEvents: [...state.seenEvents, event.id],
     pending: decision,
+    cardMonth: decision.params!.month as Month,
   };
   if (isKeyMoment) next.pendingTrophy = pendingTrophy!;
   return next;
@@ -1056,18 +1156,36 @@ function joinWage(
  * Same confederation — a grandparent does not move you between continents in
  * the eligibility rules — and meaningfully stronger than the one he has, so the
  * card is about ambition rather than a free upgrade nobody would think twice
- * about. Deterministic (the best available), because a random pick would make
- * the same career offer a different country on replay.
+ * about. Drawn from its own channel, one country per career. It used to be the
+ * best available, which gave every European the same grandparent.
  */
-function switchableNation(world: World, current: Country): string | null {
-  let best: Country | null = null;
-  for (const country of world.countries) {
-    if (country.id === current.id) continue;
-    if (country.confederation !== current.confederation) continue;
-    if (country.reputation <= current.reputation + 12) continue;
-    if (!best || country.reputation > best.reputation) best = country;
-  }
-  return best?.id ?? null;
+function switchableNation(rng: Rng, world: World, current: Country): string | null {
+  const stronger = world.countries.filter(
+    (c) => c.confederation === current.confederation && c.reputation > current.reputation + 12,
+  );
+  return weightedPick(rng, stronger, (c) => c.reputation)?.id ?? null;
+}
+
+/**
+ * The most ability a change of position may cost before nobody would ask for it.
+ *
+ * The rating is recomputed at the new position from the same six attributes, so
+ * a move can cost a great deal: a striker re-rated as a holding midfielder loses
+ * twenty points. A coach suggests a position a player nearly plays already.
+ */
+const MAX_POSITION_COST = 4;
+/**
+ * And the least. A move that raises his rating on the spot is not a choice:
+ * nobody would refuse it, and the card exists to be thought about.
+ */
+const MIN_POSITION_COST = 1;
+
+/** Which of these positions he would be asked to play, or null for none. */
+function positionMove(rng: Rng, player: Player, positions: readonly Position[]): Position | null {
+  const cost = (p: Position) => player.overall - overallAt(player.attributes, p);
+  const near = positions.filter((p) => cost(p) >= MIN_POSITION_COST && cost(p) <= MAX_POSITION_COST);
+  // The closer the fit, the likelier the suggestion.
+  return weightedPick(rng, near, (p) => 1 + MAX_POSITION_COST - cost(p)) ?? null;
 }
 
 /**
@@ -1270,29 +1388,75 @@ function resolveJoinTargets(
   return { rival: rival ? [rival.id] : [], first, escape, foreign, money };
 }
 
-/**
- * Months of a season, August through May. Only *events* carry a month — a
- * transfer window is between seasons and has no matchday to sit on, which is
- * why one used to show up stamped "November".
- */
-const SEASON_MONTHS = ['aug', 'sep', 'oct', 'nov', 'dec', 'jan', 'feb', 'mar'] as const;
-const LATE_MONTHS = ['apr', 'may'] as const;
-/** Registration is only open in the summer and in January. */
-const WINDOW_MONTHS = ['aug', 'jan'] as const;
+/** Registration is open in the summer and in January. */
+const WINDOW_MONTHS: readonly Month[] = ['aug', 'jan'];
+/** Where a card can land when its words do not fix the time of year. */
+const ANY_MONTH: readonly Month[] = ['aug', 'sep', 'oct', 'nov', 'dec', 'jan', 'feb', 'mar', 'apr'];
 
-function buildEventDecision(event: EventDef, context: EventContext, step: number, pace: Pace): Decision {
-  // Key moments live in the run-in; everything else lands somewhere in the
-  // season. Deterministic from event + step, so replays agree.
-  const isKeyMoment = event.id === 'decisive_penalty' || event.id === 'decisive_save' || event.id === 'injury_at_peak';
-  // A card that signs you for another club cannot happen in March: registration
-  // is shut. Any event carrying a move is stamped with a window month, which is
-  // the same rule the transfer screen already follows.
-  const movesClub = event.options.some((o) => o.outcomes.some((x) => x.effect.joinClub));
-  const month = movesClub
-    ? WINDOW_MONTHS[(event.id.length + step) % WINDOW_MONTHS.length]!
-    : isKeyMoment
-      ? LATE_MONTHS[step % LATE_MONTHS.length]!
-      : SEASON_MONTHS[(event.id.length * 5 + step * 3) % SEASON_MONTHS.length]!;
+/** Whether answering this card can put him at another club. */
+const cardMovesHim = (event: EventDef): boolean =>
+  event.options.some((o) => o.outcomes.some((x) => x.effect.joinClub));
+
+/**
+ * The months this card may still be stamped with.
+ *
+ * A card that signs you for another club cannot happen in March, so one that
+ * does not name its months gets the two a window is open in. In a season with
+ * two cards the first is kept to the first half and the second comes after it:
+ * they used to be stamped without looking at each other, and 44% of the pairs
+ * ran backwards.
+ */
+function monthsLeft(event: EventDef, state: CareerState, leaveRoom: boolean): Month[] {
+  const all = event.months ?? (cardMovesHim(event) ? WINDOW_MONTHS : ANY_MONTH);
+  const after = state.cardMonth === undefined ? -1 : MONTHS.indexOf(state.cardMonth);
+  const before = leaveRoom && state.cardsRemaining > 1 ? MONTHS.indexOf('jan') : MONTHS.length;
+  return all.filter((m) => MONTHS.indexOf(m) > after && MONTHS.indexOf(m) < before);
+}
+
+function pickMonth(rng: Rng, event: EventDef, state: CareerState): Month {
+  const early = monthsLeft(event, state, true);
+  const months = early.length > 0 ? early : monthsLeft(event, state, false);
+  return months[int(rng, 0, months.length - 1)]!;
+}
+
+/** The fields of an effect that decide only which sentence is shown. */
+const NOT_MECHANICAL = new Set(['resultKey', 'resultTone', 'joinClub']);
+
+/**
+ * An answer that changes nothing says so. It used to print its own result line
+ * under the option, which gave the ending away and then said it again.
+ */
+const saysNothing = (effect: Effect): boolean => Object.keys(effect).every((key) => key.startsWith('result'));
+
+function saysWhatItDoes(effect: Effect, printed: OutcomeHint): boolean {
+  const does = Object.keys(effect).some((key) => !NOT_MECHANICAL.has(key));
+  return !does || (printed.effects?.length ?? 0) > 0;
+}
+
+function buildEventDecision(
+  event: EventDef,
+  context: EventContext,
+  step: number,
+  pace: Pace,
+  month: Month,
+): Decision {
+  const newPosition = event.newPosition ? context.newPosition[event.newPosition] : null;
+
+  /** The consequence lines, from what this effect would really do to him. */
+  const linesFor = (written: Effect) => {
+    const effect = resolveEffect(written, context.wage, pace);
+    const after = applyAbility(context.player, effect, newPosition);
+    return retargetLines(
+      event,
+      describeEffect(effect, {
+        role: context.role,
+        roleAfter: context.roleWith(effect, after),
+        abilityChange: after.overall - context.player.overall,
+        newPosition,
+        improving: stillImproving(context.player),
+      }),
+    );
+  };
 
   /*
    * Which tournament the coming summer holds, so the club-versus-country card
@@ -1319,6 +1483,9 @@ function buildEventDecision(event: EventDef, context: EventContext, step: number
     // can find it later. Resolved here rather than at apply time because the
     // player must be able to read which country before he chooses.
     ...(context.switchTo ? { newCountry: context.switchTo } : {}),
+    // And the position, for the same reason: the body says where the coach sees
+    // him, the row says what the move costs, and both mean this one.
+    ...(newPosition ? { newPosition } : {}),
   };
 
   return {
@@ -1339,7 +1506,9 @@ function buildEventDecision(event: EventDef, context: EventContext, step: number
               ? Math.round((1 - option.outcomes[0]!.odds) * 100)
               : undefined,
         labelKey: `events.${event.id}.results.${outcome.effect.resultKey}`,
-        tone: outcome.effect.resultTone,
+        // The mark beside the line is about what the answer does. "Nothing changes"
+        // stood next to the green arrow of the sentence that follows it.
+        tone: saysNothing(outcome.effect) ? 'neutral' : outcome.effect.resultTone,
         // The rule: every downside says why. Negative branches only — see
         // `OutcomeHint.whyKey`, and the content suite asserts one exists for
         // every negative outcome in the deck, in both languages.
@@ -1358,11 +1527,7 @@ function buildEventDecision(event: EventDef, context: EventContext, step: number
          * boot deal pays. So a card that moves cash names it, and the content
          * suite fails the build on one that does not.
          */
-        effects: retargetLines(event, describeEffect(resolveEffect(outcome.effect, context.wage, pace), {
-          role: context.role,
-          isGoalkeeper: context.player.position === 'GK',
-          improving: stillImproving(context.player),
-        })),
+        effects: saysNothing(outcome.effect) ? [{ key: 'effects.none' }] : linesFor(outcome.effect),
       })),
     })),
   };
@@ -1482,29 +1647,31 @@ export function countSeasonsAtClub(seasons: readonly SeasonRecord[], clubId: str
 // Season simulation
 // ---------------------------------------------------------------------------
 
-function playSeason(state: CareerState, world: World): CareerState {
+/**
+ * The rung the season about to be played will hold, with everything the career
+ * has decided so far.
+ *
+ * One function for the season itself, for which cards a player is dealt and for
+ * the line on a card that says his minutes will change. The deck used to read
+ * *last* season's rung instead: a player told in the summer that he was a
+ * regular was dealt the cards of the bench he had just left, and a card could
+ * promise a rung to somebody the season would not give one to.
+ */
+export function seasonRole(state: CareerState, world: World): SquadRole {
   const player = state.player!;
   const contract = state.contract!;
-  const index = indexWorld(world, state.leagueMoves, state.managerChanges);
-  // On loan, everything about the season — squad, league, trophies, wages,
-  // coaching — comes from the club he is actually turning out for.
-  const parentClub = index.club(contract.clubId);
-  const club = state.loan ? index.club(state.loan.clubId) : parentClub;
-  const league = index.leagueOfClub(club.id);
-  const country = index.country(player.countryId);
-
-  const seasonIndex = state.seasons.length;
-  const channel = `season:${seasonIndex}`;
   const modifiers = state.modifiers;
+  const index = indexWorld(world, state.leagueMoves, state.managerChanges);
+  const club = index.club(state.loan?.clubId ?? contract.clubId);
+  const league = index.leagueOfClub(club.id);
 
-  // ---- role -------------------------------------------------------------
   let role: SquadRole =
     modifiers.roleOverride ??
     state.loan?.guaranteedRole ??
     determineRole(player, {
       club,
       league,
-      promisedRole: countSeasonsAtClub(state.seasons, club.id) === 0 ? contract.promisedRole : null,
+      promisedRole: promiseHolds(state, club.id) ? contract.promisedRole : null,
       suspended: modifiers.suspended,
       seasonsAtClub: countSeasonsAtClub(state.seasons, club.id),
     });
@@ -1562,7 +1729,26 @@ function playSeason(state: CareerState, world: World): CareerState {
    * rule has always meant, and it costs him nothing: the bench penalty on
    * growth does not apply before 24, and form-driven growth needs ten games.
    */
-  if (seasonIndex === 0) role = 'fringe';
+  if (state.seasons.length === 0) role = 'fringe';
+  return role;
+}
+
+function playSeason(state: CareerState, world: World): CareerState {
+  const player = state.player!;
+  const contract = state.contract!;
+  const index = indexWorld(world, state.leagueMoves, state.managerChanges);
+  // On loan, everything about the season — squad, league, trophies, wages,
+  // coaching — comes from the club he is actually turning out for.
+  const parentClub = index.club(contract.clubId);
+  const club = state.loan ? index.club(state.loan.clubId) : parentClub;
+  const league = index.leagueOfClub(club.id);
+  const country = index.country(player.countryId);
+
+  const seasonIndex = state.seasons.length;
+  const channel = `season:${seasonIndex}`;
+  const modifiers = state.modifiers;
+
+  const role = seasonRole(state, world);
 
   // ---- injury -----------------------------------------------------------
   const risk = injuryRisk(player, modifiers.injuryRiskMultiplier * trainingInjuryMultiplier(state.investments.trainingStaff));
@@ -1611,6 +1797,7 @@ function playSeason(state: CareerState, world: World): CareerState {
         injuryWeeks: injury?.weeks ?? 0,
         continentalRounds: trophyResult.continentalRounds,
         temporaryDelta: modifiers.temporaryDelta,
+        playedAFinal: modifiers.forceTrophy !== null,
         firstSeason: seasonIndex === 0,
       });
 
@@ -1621,6 +1808,8 @@ function playSeason(state: CareerState, world: World): CareerState {
     league,
     year: state.year,
     suspended: modifiers.suspended,
+    playedForHisClub: clubStats.appearances > 0,
+    injuryWeeks: injury?.weeks ?? 0,
     forceCallUp: modifiers.forceCallUp,
     skipCallUp: modifiers.skipCallUp,
   });
@@ -1659,14 +1848,13 @@ function playSeason(state: CareerState, world: World): CareerState {
     state.investments.lifestyle,
   );
   const spend = annualSpend(state.investments, annualWage);
-  const venture = ventureReturn(rngFor(state.seed, `${channel}:venture`), state.investments.ventures);
   // A doping ban suspends the pay as well as the football — clubs do not pay
   // banned players, and the sponsors are gone by the second headline. The
   // consequence line on the card says so ("a season lost, unpaid"); a card
   // must never hide a real cost. Upkeep still drains savings: the private
   // staff and the lifestyle are contracts of his own.
   const grossThisSeason = modifiers.suspended ? 0 : annualWage + endorsements;
-  const netThisSeason = modifiers.suspended ? 0 : netOf(annualWage, country) + endorsements;
+  const netThisSeason = modifiers.suspended ? 0 : netOf(annualWage, taxRateAt(club, index.country(league.countryId))) + endorsements;
 
   // ---- development ------------------------------------------------------
   // Age and talent draw the cycle; what happens in the season nudges it — what
@@ -1679,6 +1867,7 @@ function playSeason(state: CareerState, world: World): CareerState {
     suspended: modifiers.suspended,
     multiplier:
       modifiers.growthMultiplier *
+      PACE_GROWTH[state.pace] *
       trainingGrowthMultiplier(state.investments.trainingStaff) *
       lifestyleGrowthMultiplier(state.investments.lifestyle) *
       // Where he is actually being coached. Only bites while he is young; see
@@ -1709,6 +1898,8 @@ function playSeason(state: CareerState, world: World): CareerState {
     const injuryHit = Math.min(injury.lasting, Math.max(0, MAX_TOTAL_SEASON_DROP - curveDrop));
     if (injuryHit > 0) nextPlayer = nudgeOverall(nextPlayer, -injuryHit);
   }
+  // What a card promised for the end of this season, now that it has ended.
+  if (state.deferredOverall) nextPlayer = nudgeOverall(nextPlayer, state.deferredOverall);
   /*
    * The floor under a whole year, whatever combination dug it.
    *
@@ -1807,8 +1998,10 @@ function playSeason(state: CareerState, world: World): CareerState {
     grossEarnings: state.totals.grossEarnings + grossThisSeason,
     netEarnings: state.totals.netEarnings + netThisSeason,
     transferFees: state.totals.transferFees,
-    peakOverall: Math.max(state.totals.peakOverall, growth.overall),
+    peakOverall: Math.max(state.totals.peakOverall, nextPlayer.overall),
     peakMarketValue: Math.max(state.totals.peakMarketValue, nextPlayer.marketValue),
+    peakMarketAge:
+      nextPlayer.marketValue > state.totals.peakMarketValue ? nextPlayer.age : state.totals.peakMarketAge,
     lastingInjuryDamage: state.totals.lastingInjuryDamage + (injury?.lasting ?? 0),
   };
 
@@ -1836,8 +2029,7 @@ function playSeason(state: CareerState, world: World): CareerState {
     developmentCycle: growth.cycle,
     contract: { ...contract, yearsRemaining: Math.max(0, contract.yearsRemaining - 1) },
     loan: state.loan ? { ...state.loan, seasonsRemaining: state.loan.seasonsRemaining - 1 } : null,
-    cash: Math.max(0, state.cash + netThisSeason - spend - state.investments.ventures + venture.value),
-    investments: { ...state.investments, ventures: venture.wiped ? 0 : state.investments.ventures },
+    cash: Math.max(0, state.cash + netThisSeason - spend),
     seasons: [...state.seasons, record],
     recentSeasons: [...state.recentSeasons, record],
     leagueMoves: applyDivisionChange(state, world, club, league, trophyResult),
@@ -1850,6 +2042,8 @@ function playSeason(state: CareerState, world: World): CareerState {
   };
   delete next.pendingFee;
   delete next.pendingTrophy;
+  delete next.deferredOverall;
+  delete next.cardMonth;
   if (managerNews) next.pendingManagerChange = managerNews;
   else delete next.pendingManagerChange;
 
@@ -2004,10 +2198,22 @@ function tryOpenTransferWindow(state: CareerState, world: World): CareerState | 
    * signed, which `buildTransferDecision` now offers as its own option.
    */
   const nearExpiry = contract.yearsRemaining <= RENEWAL_MAX_YEARS_LEFT;
-  const renewal =
+  const terms =
     wantsToKeep && nearExpiry
       ? buildRenewalOffer(rng, player, club, league, countSeasonsAtClub(state.seasons, club.id))
       : null;
+  /**
+   * New terms worth less than the deal he is on are not a way to stay.
+   *
+   * The renewal takes the "stay" row, so a player with two years left at £230K
+   * was asked to sign for £96K or leave: a pay cut nobody can make him take
+   * while his contract runs. He stays on what he has instead. The one place the
+   * lower offer still stands is the final year of a player too young to retire,
+   * where running the deal down is on the same card and says no for him.
+   */
+  const canRefuseByWaiting = contract.yearsRemaining === 1 && player.age < MIN_RETIREMENT_AGE;
+  const cutsHisPay = terms !== null && terms !== undefined && !expiring && terms.wage < contract.wage;
+  const renewal = cutsHisPay && !canRefuseByWaiting ? null : terms;
 
   const window = (lastResort: boolean) =>
     buildTransferDecision({
@@ -2042,6 +2248,7 @@ function tryOpenTransferWindow(state: CareerState, world: World): CareerState | 
        * the same thing with the free transfer attached.
        */
       canStayOnCurrentDeal: !expiring && !pushedOut,
+      roleIfHeStays: seasonRole(state, world),
       // Walking away is a decision only a veteran gets to make. Offering it at
       // thirty-two turned a bad season into the end of a career.
       allowRetire: player.age >= MIN_RETIREMENT_AGE,
@@ -2070,8 +2277,11 @@ function tryOpenTransferWindow(state: CareerState, world: World): CareerState | 
   // retire is never forced out by a window nobody attended. At 35 and over the
   // empty window is allowed to stand: a veteran the whole market has stopped
   // calling retires, which is the one honest way the `frozen_out` ending — and
-  // `retirement.no_offers` — can still happen.
-  if (player.age < MIN_RETIREMENT_AGE && (suitors(decision) < 2 || decision.options.length === 0)) {
+  // `retirement.no_offers` — can still happen. A veteran his club would keep is
+  // a different case: the card is dealt either way, and it is headed "the
+  // transfer window is open", so it looks further rather than open on nobody.
+  const thin = player.age < MIN_RETIREMENT_AGE ? suitors(decision) < 2 : decision.options.length > 0 && suitors(decision) === 0;
+  if (thin) {
     const wider = window(true);
     if (suitors(wider) > suitors(decision) || decision.options.length === 0) decision = wider;
   }
@@ -2099,8 +2309,12 @@ function tryOpenTransferWindow(state: CareerState, world: World): CareerState | 
    * unchanged, which is the point of building it here: the offers, the renewal,
    * the run-down and the retirement option are the same rules answering a
    * different question.
+   *
+   * Unless his contract is up or he is being moved on. That is the bigger news,
+   * and a card about the manager over two foreign clubs left him to work out
+   * for himself why his own was not on it.
    */
-  const headline: Decision = managerNews
+  const headline: Decision = managerNews && !expiring && !pushedOut
     ? {
         ...decision,
         titleKey: 'decisions.manager_change.title',

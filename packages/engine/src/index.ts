@@ -60,7 +60,6 @@ export {
   LOAN_GUARANTEE,
   promisableRole,
   roleForDelta,
-  nextRung,
   ROLE_ORDER,
   isRealisticTarget,
   withinOfferReach,

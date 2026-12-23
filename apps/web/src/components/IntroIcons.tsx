@@ -79,6 +79,17 @@ export function HowToIcon({ size = 18 }: { size?: number }) {
   );
 }
 
+/** The way back to the title screen, from the summary. */
+export function HomeIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
+      <path d="M4 11.2 12 4.5l8 6.7" />
+      <path d="M6.2 9.8v9.4h11.6V9.8" />
+      <path d="M10.2 19.2v-5h3.6v5" />
+    </svg>
+  );
+}
+
 export function SettingsIcon({ size = 16 }: { size?: number }) {
   // Eight teeth, which is the fewest that still reads as a cog rather than a
   // flower once it is 16 pixels across.

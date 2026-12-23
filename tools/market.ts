@@ -186,7 +186,10 @@ function auditDecision(state: CareerState): void {
       check(
         'free-transfer-premium',
         'a free transfer pays a bigger bonus than the same wage on a fee move',
-        offer.signingBonus >= offer.wage * 26 * 2,
+        // Capped at half a year's wage for each year signed, so a one-year free
+        // pays the most a one-year deal can. The bonus is rounded to two
+        // figures, which moves it by up to a twentieth.
+        offer.signingBonus >= offer.wage * 26 * Math.min(2, offer.years) * 0.95,
         () => `free move to ${where}, bonus only ${money(offer.signingBonus)}`,
       );
     }

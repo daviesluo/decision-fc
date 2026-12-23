@@ -193,8 +193,8 @@ for (let i = 0; i < RUNS; i += 1) {
     check(
       'ballon-dor-season',
       'the Ballon d\'Or needs an elite player playing an elite season',
-      !r.awards.includes('ballon_dor') || (apps >= 25 && r.overallEnd >= 84),
-      () => `${at}: ballon d'or on ${apps} appearances at ${r.overallEnd} overall`,
+      !r.awards.includes('ballon_dor') || (apps >= 25 && r.overallStart >= 86),
+      () => `${at}: ballon d'or on ${apps} appearances at ${r.overallStart} overall`,
     );
     check(
       'suspended-season-is-empty',

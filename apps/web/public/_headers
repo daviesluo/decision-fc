@@ -21,8 +21,8 @@
 #                    reasoning above does not apply to it — it loads nothing
 #                    and constrains nothing the ad tag needs.
 #                    `includeSubDomains` is safe here because Cloudflare
-#                    terminates TLS for every host on the zone, `www` included
-#                    when it is added. `preload` is deliberately absent: it is
+#                    terminates TLS for every host on the zone, `www` included.
+#                    `preload` is deliberately absent: it is
 #                    a submission to a list baked into browser binaries and is
 #                    slow and painful to reverse, which is the wrong trade for
 #                    a one-person project that may yet need a plain-HTTP host.
@@ -33,14 +33,18 @@
   Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=(), usb=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
 
-# Hashed build assets never change; index.html must always revalidate so a
-# deploy is picked up immediately. Crests and fonts are stable files.
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No long life for /assets/* or /fonts/*, although their names change with their
+# contents. A rule here is applied to a 404 as well, and for a few seconds after
+# a deploy an edge can hold the new page and not yet the script it names: a
+# browser that asked in that moment kept "not found" for a year, and the game
+# did not start on it again. Without a rule Cloudflare sends max-age=0 and an
+# ETag, so a file that has not changed costs one empty 304, and the service
+# worker answers a returning player without asking at all.
+#
+# index.html must always revalidate so a deploy is picked up immediately. A
+# missing crest has a drawn badge in its place, so a week is safe there.
 /crests/*
   Cache-Control: public, max-age=604800
-/fonts/*
-  Cache-Control: public, max-age=31536000, immutable
 /
   Cache-Control: public, max-age=0, must-revalidate
 /index.html

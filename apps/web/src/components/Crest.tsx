@@ -16,13 +16,6 @@ import { asset } from '../lib/assets';
  * the file is missing the image errors and the generated badge takes over, so a
  * half-populated folder degrades cleanly instead of showing broken images.
  * See `docs/crests.md`.
- *
- * **Not because of a 404**, which is worth knowing before anybody writes a
- * check that looks for one. The site is served with Cloudflare's
- * single-page-application fallback, so a missing file comes back as **200
- * `text/html`** — the index page — and that reaches this `<img>` as a body it
- * cannot decode. `onError` fires either way, which is why the fallback works
- * and why a `fetch`-based existence check here would never see a failure.
  */
 export function Crest({ club, size = 40 }: { club: Club; size?: number }) {
   // Failure is remembered per club id: React reuses this component across

@@ -62,6 +62,7 @@ import {
   type Pace,
   type Position,
 } from '../packages/engine/src/index.js';
+import { runKey } from '../packages/backend/edge/handler';
 import { POLICIES } from './policies';
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
@@ -106,30 +107,6 @@ function weighted<T>(rng: () => number, items: readonly (readonly [T, number])[]
 // Who plays
 // ---------------------------------------------------------------------------
 
-/**
- * Surnames typed into the identity screen. Mixed the way the audience is:
- * English and Chinese, and the football nations in between. Not displayed on
- * any board — the boards show ranks, not names — but stored with the row and
- * hashed into it, so they should look like something a person typed.
- */
-const SURNAMES = [
-  'Smith', 'Jones', 'Taylor', 'Brown', 'Walker', 'Wright', 'Hughes', 'Evans', 'Carter', 'Murphy',
-  'Kelly', 'Reid', 'Walsh', 'Clarke', 'Hall', 'Price', 'Bennett', 'Foster', 'Kane', 'Saka',
-  'García', 'Fernández', 'López', 'Martínez', 'Sánchez', 'Romero', 'Torres', 'Navarro', 'Silva', 'Santos',
-  'Costa', 'Pereira', 'Oliveira', 'Rossi', 'Bianchi', 'Ricci', 'Moretti', 'Conti', 'Müller', 'Schmidt',
-  'Weber', 'Wagner', 'Becker', 'Hoffmann', 'Dubois', 'Martin', 'Bernard', 'Lefèvre', 'Mbappé', 'Kanté',
-  'De Jong', 'Van Dijk', 'Jansen', 'Peeters', 'Nakamura', 'Tanaka', 'Suzuki', 'Kim', 'Park', 'Son',
-  'Wang', 'Li', 'Zhang', 'Liu', 'Chen', 'Yang', 'Zhao', 'Huang', 'Zhou', 'Wu',
-  'Xu', 'Sun', 'Ma', 'Hu', 'Guo', 'Lin', 'He', 'Gao', 'Luo', 'Zheng',
-  '王', '李', '张', '刘', '陈', '杨', '赵', '黄', '周', '吴', '徐', '孙', '马', '朱', '胡', '林', '郭', '何', '罗', '梁',
-  'Messi', 'Ronaldo', 'Zidane', 'Beckham', 'Gerrard', 'Pirlo', 'Xavi', 'Iniesta', 'Henry', 'Rooney',
-  'Kaka', 'Figo', 'Totti', 'Raúl', 'Owen', 'Lampard', 'Drogba', 'Salah', 'Haaland', 'Pedri',
-];
-/** Numbers people pick, most-picked first. */
-const SHIRTS: readonly (readonly [number, number])[] = [
-  [10, 16], [7, 14], [9, 12], [11, 7], [8, 6], [23, 4], [17, 4], [19, 3], [4, 3], [5, 3],
-  [6, 3], [1, 3], [3, 2], [2, 2], [14, 2], [18, 2], [20, 2], [21, 2], [22, 2], [30, 1], [99, 1], [77, 1],
-];
 /*
  * The weights below are not guesses. They are what the 131 real careers
  * submitted between the scoring change and 2026-09-23 actually chose — the
@@ -233,13 +210,6 @@ interface Row {
   seeded: true;
 }
 
-/** The same hash the edge function stores, so a seeded row is shaped like a real one. */
-function runHash(seed: string, pace: string, identity: Record<string, unknown>, decisions: string[]): string {
-  const id = identity;
-  const key = `${id.lastName}|${id.shirtNumber}|${id.foot}|${id.countryId}|${id.position}|${id.archetype}`;
-  return sha256(`${seed}|${pace}|${key}|${decisions.join(',')}`);
-}
-
 /**
  * How a person answers a card that is not about a club: by reading it.
  *
@@ -274,9 +244,6 @@ function readCard(state: CareerState): string {
 function play(slot: string, seed: string, pace: Pace, at: number, engine: string): Row | null {
   const rng = mulberry32(seedOf(slot));
   const identity = {
-    lastName: pick(rng, SURNAMES),
-    shirtNumber: weighted(rng, SHIRTS),
-    foot: rng() < 0.22 ? 'left' : 'right',
     countryId: weighted(rng, COUNTRIES.map((c) => [c.id, COUNTRY_WEIGHT[c.id] ?? 0.6] as const)),
     position: weighted(rng, PLAYABLE_POSITIONS.map((p) => [p, POSITION_WEIGHT[p] ?? 1] as const)),
     archetype: weighted(rng, ARCHETYPES),
@@ -284,7 +251,8 @@ function play(slot: string, seed: string, pace: Pace, at: number, engine: string
   const policyName = weighted(rng, Object.entries(POLICY_WEIGHT));
   const policy = POLICIES.find((p) => p.name === policyName)!.play;
 
-  let state: CareerState = selectIdentity(createCareer(seed, pace), identity, WORLD);
+  const looks = { lastName: '', shirtNumber: 10, foot: 'right' } as const;
+  let state: CareerState = selectIdentity(createCareer(seed, pace), { ...looks, ...identity }, WORLD);
   const decisions: string[] = [];
   let guard = 0;
   while (state.pending && guard < 400) {
@@ -304,7 +272,7 @@ function play(slot: string, seed: string, pace: Pace, at: number, engine: string
     pace,
     identity,
     decisions,
-    run_hash: runHash(seed, pace, identity, decisions),
+    run_hash: sha256(runKey(seed, pace, identity, decisions)),
     engine,
     legacy_score: report.legacyScore,
     gross_earnings: state.totals.grossEarnings,

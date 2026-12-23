@@ -14,8 +14,7 @@
 
 import type { Club, MarqueePlayer, NamePool, Position, SquadMate, World } from '../types.js';
 import { int, pick, rngFor, shuffle, type Rng } from '../rng.js';
-
-const START_YEAR = 2026;
+import { START_YEAR } from '../types.js';
 
 /** Age a marquee player forward, with the decline that implies. */
 function ageMarquee(entry: MarqueePlayer, year: number): SquadMate | null {

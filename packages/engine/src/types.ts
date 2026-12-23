@@ -7,6 +7,13 @@
  * for animation, undo or replay without defensive copying.
  */
 
+/**
+ * The year the first season starts in. The clubs, the leagues they are in and
+ * the real players' ages are all this season's, so moving it on is part of
+ * updating the world and never a change by itself.
+ */
+export const START_YEAR = 2026;
+
 // ---------------------------------------------------------------------------
 // Positions and attributes
 // ---------------------------------------------------------------------------
@@ -76,6 +83,15 @@ export interface DevelopmentCycle {
   annualDeltas: [number, number];
   /** Which half is served next. */
   nextPart: 0 | 1;
+  /**
+   * The part of a point the last season earned and could not show.
+   *
+   * Ability moves in whole points and the things that nudge a season are worth
+   * a tenth of one. Rounded off every year they came to nothing: "you develop
+   * faster this season" changed the season in 18% of the cases it was printed.
+   * Carried forward, a tenth is a tenth. Optional, so older saves still load.
+   */
+  carry?: number;
 }
 
 export interface HiddenAttributes {
@@ -90,22 +106,6 @@ export interface HiddenAttributes {
   /** Injury frequency and recovery speed. */
   injuryProneness: number;
 }
-
-export const PERSONALITIES = [
-  'model_professional',
-  'perfectionist',
-  'resolute',
-  'maverick',
-  'leader',
-  'loner',
-  'fragile',
-  'party_animal',
-  'loyalist',
-  'mercenary',
-  'reserved',
-  'media_darling',
-] as const;
-export type Personality = (typeof PERSONALITIES)[number];
 
 // ---------------------------------------------------------------------------
 // World: countries, leagues, clubs
@@ -200,6 +200,16 @@ export interface Club {
   /** 0–100. Quality of coaching staff — a direct multiplier on growth. */
   training: number;
   managerStyle: ManagerStyle;
+  /**
+   * Set for a club that signs only from one country, as Athletic Club does.
+   * Read by `isRealisticTarget`, which every offer in the game goes through.
+   */
+  signsOnly?: string;
+  /**
+   * Set where a club's players pay no income tax in a country that has one:
+   * Monaco plays in the French league and is not in France.
+   */
+  taxFree?: boolean;
   /** Hex pair driving the generated crest and kit swatch. */
   colors: [string, string];
   /**
@@ -306,7 +316,6 @@ export interface Player {
   age: number;
   attributes: Attributes;
   hidden: HiddenAttributes;
-  personality: Personality;
   /**
    * Caught doping, once, and it never washes off.
    *
@@ -351,8 +360,14 @@ export interface Contract {
   yearsRemaining: number;
   /** Release clause in euros, or null when the contract has none. */
   releaseClause: number | null;
-  /** Squad role the club guaranteed at signing; a floor, not a promise kept. */
+  /** Squad role the club promised at signing: a floor for the season it was signed. */
   promisedRole: SquadRole;
+  /**
+   * Index of the season that promise covers, the one played straight after the
+   * signature. A renewal is a signature like any other: the card prints a role,
+   * so the season it buys has to keep it.
+   */
+  promisedSeason?: number;
 }
 
 
@@ -362,8 +377,6 @@ export interface Investments {
   trainingStaff: number;
   /** 0–3. Exposure and endorsement value, at the cost of professionalism. */
   lifestyle: number;
-  /** Amount sunk into ventures; may compound or may go to zero. */
-  ventures: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +622,12 @@ export interface Decision {
 
 export type Phase = 'identity' | 'academy' | 'season' | 'summary';
 
+/** The months a card can happen in, in the order a season plays them. */
+export const MONTHS = [
+  'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec', 'jan', 'feb', 'mar', 'apr', 'may',
+] as const;
+export type Month = (typeof MONTHS)[number];
+
 export type Pace = 'quick' | 'standard' | 'deep';
 
 /** Number of decision cards offered per season at each pace. */
@@ -618,30 +637,6 @@ export const PACE_DECISIONS: Record<Pace, number> = {
   deep: 2,
 };
 
-/**
- * How hard one card's lasting consequences hit, per pace. **A pace is a length
- * setting, never a difficulty setting** — the same deck has to add up to the
- * same career whichever one is chosen.
- *
- * These are *not* the reciprocals of `PACE_DECISIONS`, and assuming they were
- * is what made deep the hardest pace at the first attempt. Two things break
- * that intuition:
- *
- *  - Every event fires at most once per career, so a pace never gets its
- *    nominal cards-per-season — it gets as many as the deck can still offer.
- *    Measured over 2,500 careers each, a career sees ~10.5 event cards on
- *    quick, ~19.7 on standard and ~25.5 on deep: a 0.53 / 1 / 1.29 spread, not
- *    the 0.5 / 1 / 2 the cadence asks for.
- *  - More cards is also more exposure. Deep draws more of the deck's downside
- *    — suspensions, injuries, a doping ban — so it does not need shrinking in
- *    proportion to its card count.
- *
- * The numbers below are calibrated against the outcome, not the card count:
- * with them, mean peak ability lands within half a point across all three
- * paces on paired seeds. Re-measure with `tools/pace.ts` after adding or
- * removing events; the "every pace is the same difficulty" test asserts the
- * parity these exist to produce.
- */
 /**
  * How far apart two leagues may be inside a single window of offers.
  *
@@ -658,10 +653,42 @@ export const PACE_DECISIONS: Record<Pace, number> = {
  */
 export const WINDOW_SPREAD = 0.22;
 
+/**
+ * How hard one card's lasting consequences hit, per pace. **A pace is a length
+ * setting, never a difficulty setting** — the same deck has to add up to the
+ * same career whichever one is chosen.
+ *
+ * These are *not* the reciprocals of `PACE_DECISIONS`: every event fires at
+ * most once per career, so a pace gets as many cards as the deck can still
+ * offer (about 11 on quick, 22 on standard and 38 on deep), and more cards is
+ * also more exposure to the deck's downside.
+ *
+ * Quick is held to 1.4 for its spread rather than its average. At 1.6 a +4
+ * became a +6, and a quick career reached ninety half as often again as a
+ * standard one from the same talent. What a scale on whole points cannot
+ * correct, `PACE_GROWTH` does. Re-measure both with `tools/pace.ts` after
+ * adding or removing events.
+ */
 export const PACE_EFFECT_SCALE: Record<Pace, number> = {
-  quick: 1.6,
+  quick: 1.4,
   standard: 1,
-  deep: 0.86,
+  deep: 0.74,
+};
+
+/**
+ * The rest of the same correction, for what a card's own scale cannot reach.
+ *
+ * A card is worth taking on average, whichever option is pressed, so a career
+ * with more of them ends up a little better. Scaling the numbers on the cards
+ * only goes so far: they are whole points, and a +1 cannot be made into three
+ * quarters of one. So what is left is taken out of ordinary development, where
+ * fractions are carried from one season to the next: a quick career grows
+ * slightly faster between its cards and a deep one slightly slower.
+ */
+export const PACE_GROWTH: Record<Pace, number> = {
+  quick: 1.04,
+  standard: 1,
+  deep: 0.98,
 };
 
 export interface CareerTotals {
@@ -678,6 +705,8 @@ export interface CareerTotals {
   transferFees: number;
   peakOverall: number;
   peakMarketValue: number;
+  /** How old he was when he was worth it. Absent on a career begun before it was kept. */
+  peakMarketAge?: number;
   /**
    * Rating points lost permanently to injuries that never fully healed.
    *
@@ -781,6 +810,18 @@ export interface CareerState {
   /** Trophy a live key-moment card is deciding, consumed by its effect. */
   pendingTrophy?: TrophyId;
   /**
+   * Ability a card has promised for the end of the season he is about to play.
+   *
+   * The other half of "costs you something now to pay you later". Applied by
+   * `playSeason` and cleared; optional, so older saves still load.
+   */
+  deferredOverall?: number;
+  /**
+   * The month the last event card of this season was stamped with, so that the
+   * second card of a season never happens before the first.
+   */
+  cardMonth?: Month;
+  /**
    * He chose to see this contract out and leave on a free.
    *
    * Recorded because a decision that shapes the next twelve months has to be
@@ -795,8 +836,6 @@ export interface CareerState {
   runningDown?: boolean;
   /** Event ids already seen, so the pool does not repeat itself. */
   seenEvents: string[];
-  /** Progress through multi-chapter storylines: chapter id → step reached. */
-  chapters: Record<string, number>;
   /**
    * Consecutive gamble picks that landed on the negative branch.
    *

@@ -20,14 +20,16 @@
   "assets": {
     "directory": "apps/web/dist",
     // What makes /zh and /football-career-games serve their prerendered files
-    // rather than falling through to the app shell. With `auto-trailing-slash`
-    // a request for /zh resolves /zh/index.html; without it the SPA fallback
-    // answers, and a crawler asking for the Chinese page receives the English
-    // one — which is exactly what `vite preview` does, and why tools/seo.mjs
-    // fetches the slashed form locally. Declared rather than left to the
+    // rather than being missed. With `auto-trailing-slash` a request for /zh
+    // resolves /zh/index.html; without it the address does not exist, and
+    // `vite preview` answers it with the English shell, which is why
+    // tools/seo.mjs fetches the slashed form locally. Declared rather than left to the
     // default, because the whole bilingual indexing story depends on it.
     "html_handling": "auto-trailing-slash",
-    // The game is a single-page app; unknown paths fall through to index.html.
-    "not_found_handling": "single-page-application"
+    // Every address the site has is a real file, so anything else is answered by
+    // 404.html with a 404. It used to be the app shell with a 200, which told a
+    // crawler that every address exists and let a browser keep a page of HTML
+    // for a year as the script it had asked for (/assets/* is immutable).
+    "not_found_handling": "404-page"
   }
 }

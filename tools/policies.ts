@@ -2,9 +2,6 @@
  * How a player can decide, written as code — shared by `pnpm skill`, which
  * measures how much deciding matters, and `pnpm seed:boards`, which fills the
  * leaderboards with careers that were played rather than coin-flipped.
- *
- * Moved out of `tools/skill.ts` unchanged, so the skill gate's numbers could
- * not move with it.
  */
 import { WORLD } from '../packages/content/src/index.js';
 import { indexWorld, roleRank, type CareerState } from '../packages/engine/src/index.js';
@@ -32,6 +29,35 @@ export function appeal(state: CareerState, optionIndex: number): number {
   return club.reputation + league.strength * 25 + role * 4;
 }
 
+/**
+ * What a card says an option is worth, read off the lines printed on it.
+ *
+ * The weights are the measured ones in `tools/deck.ts`, rounded to what a player
+ * would carry in his head: ability is what matters, a rung is small, training
+ * hard matters while he is young and hardly at all once he has peaked. The rest
+ * is noise beside those, and money is another board.
+ */
+export function printedWorth(state: CareerState, optionIndex: number): number {
+  const young = state.player!.age <= 27;
+  let total = 0;
+  for (const outcome of state.pending!.options[optionIndex]!.outcomes) {
+    let points = 0;
+    let rest = 0;
+    for (const { key, params } of outcome.effects ?? []) {
+      const value = Number(params?.value ?? 0);
+      if (key === 'effects.ovr_up' || key === 'effects.ovr_back') points += value;
+      else if (key === 'effects.ovr_down') points -= value;
+      else if (key === 'effects.growth_up') rest += young ? 40 : 5;
+      else if (key === 'effects.growth_down') rest -= 40;
+      else if (/^effects\.(role|minutes)_up/.test(key)) rest += 10;
+      else if (/^effects\.(role|minutes)_down/.test(key)) rest -= 25;
+      else if (key === 'effects.suspended') rest -= 800;
+    }
+    total += (outcome.odds ?? 1) * (rest + (points > 0 ? 190 * points - 40 : 120 * points));
+  }
+  return total;
+}
+
 export type Policy = (state: CareerState, rng: () => number) => string;
 
 export const POLICIES: { name: string; play: Policy }[] = [
@@ -56,10 +82,20 @@ export const POLICIES: { name: string; play: Policy }[] = [
      * If this beats `ambitious`, then the skill in this game is not "click the
      * famous badge" — it is reading a squad role against your own ability,
      * which is the decision the whole squad ladder was built to pose.
+     *
+     * Between windows it reads the odds and the numbers on the card and takes
+     * the option that pays more on average, gamble or not.
      */
     name: 'shrewd',
     play: (state) => {
       const options = state.pending!.options;
+      if (options.every((option) => !option.clubId)) {
+        let best = 0;
+        for (let i = 1; i < options.length; i += 1) {
+          if (printedWorth(state, i) > printedWorth(state, best)) best = i;
+        }
+        return options[best]!.id;
+      }
       const starting = options
         .map((option, i) => ({ option, i }))
         .filter(({ option }) => option.offer && roleRank(option.offer.promisedRole) >= roleRank('regular'));

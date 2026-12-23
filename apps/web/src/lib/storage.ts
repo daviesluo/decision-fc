@@ -49,6 +49,10 @@ export const KEYS = {
   news: 'fc:news',
   ads: 'fc:ads',
   daily: 'fc:daily',
+  /** Finished careers the leaderboard has not answered for yet. */
+  unsent: 'fc:unsent',
+  /** Written and removed again at once, to learn whether anything can be. */
+  probe: 'fc:probe',
   /** The playtest harness's opt-in state hook — see `App.tsx`. */
   testHook: 'fc:testhook',
 } as const;
@@ -89,6 +93,17 @@ function migrateStorage(): void {
     // every reader already treats a missing value as a first visit.
   }
 }
+
+/** Nothing of this game's is in this browser yet. Read before anything writes. */
+function firstVisit(): boolean {
+  try {
+    return !Object.keys(localStorage).some((key) => /^(fc|bg|dfc)[:.]/.test(key));
+  } catch {
+    return false;
+  }
+}
+
+export const FIRST_VISIT = firstVisit();
 
 // Runs on import, before any key in `KEYS` is read by anybody. See above.
 migrateStorage();

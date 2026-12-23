@@ -24,6 +24,28 @@ const leagueIds = new Set(LEAGUES.map((l) => l.id));
 const countryIds = new Set(COUNTRIES.map((c) => c.id));
 const clubIds = new Set(CLUBS.map((c) => c.id));
 
+/**
+ * An answer is read before the season it belongs to is played, so its line may
+ * say what happened that week and nothing about how the year went. A month or a
+ * holiday in one is the giveaway: about ninety lines a language promised a
+ * winter on the bench or a spring in the side, and the table then said otherwise.
+ */
+describe('result lines', () => {
+  const later = [
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December|Christmas|by spring|by winter|all season|every week)\b/,
+    /月份|[一二三四五六七八九十]月|圣诞|春天|冬天|整个赛季|每一轮/,
+  ];
+  it('never tell a season that has not been played', () => {
+    DICTIONARIES.forEach((d, i) => {
+      for (const [id, event] of Object.entries(d.events)) {
+        for (const [key, line] of Object.entries((event as { results?: Record<string, string> }).results ?? {})) {
+          expect(line, `${id}.${key}`).not.toMatch(later[i]!);
+        }
+      }
+    });
+  });
+});
+
 describe('referential integrity', () => {
   it('gives every club a league that exists', () => {
     for (const club of CLUBS) expect(leagueIds, club.id).toContain(club.leagueId);
@@ -71,6 +93,20 @@ describe('league population', () => {
     }
   });
 
+  it('fields the big five at their real size', () => {
+    // These five are complete, so a promoted club added without the one it
+    // replaced, or the other way round, shows up here. The other leagues carry a
+    // selection. Twenty, except in Germany and France.
+    const size = (id: string) => CLUBS.filter((c) => c.leagueId === id).length;
+    expect({ eng: size('eng.1'), esp: size('esp.1'), ita: size('ita.1'), ger: size('ger.1'), fra: size('fra.1') }).toEqual({
+      eng: 20,
+      esp: 20,
+      ita: 20,
+      ger: 18,
+      fra: 18,
+    });
+  });
+
   it('keeps second divisions weaker than their own first division', () => {
     for (const league of LEAGUES.filter((l) => l.tier === 2)) {
       const top = LEAGUES.find((l) => l.countryId === league.countryId && l.tier === 1);
@@ -102,7 +138,7 @@ describe('transfer market coherence', () => {
     position: 'ST', age, archetype: 'technical',
     attributes: { pace: overall, shooting: overall, passing: overall, dribbling: overall, defending: overall, physical: overall },
     hidden: { developmentProfile: 'normal', consistency: 60, injuryProneness: 40 },
-    personality: 'resolute', dopingBan: false, overall, marketValue: 0,
+    dopingBan: false, overall, marketValue: 0,
   });
 
   it('never offers a spin-off league to a young player with options', () => {

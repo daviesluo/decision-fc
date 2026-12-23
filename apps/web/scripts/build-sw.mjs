@@ -27,10 +27,10 @@
  * offline check reloaded and got `ERR_FAILED`, because there was no HTML to
  * fall back to and no bundle to boot if there had been.
  *
- * So the install step fetches the four or five files a boot cannot do without:
- * the document, its entry script and stylesheet, and both language packs. Both,
- * because the pack is a dynamic import and an offline player who switches
- * language should not hit a wall. That list is generated below from what the
+ * So the install step fetches the files a boot cannot do without: the document in
+ * both languages, its entry script and stylesheet, both language packs and the
+ * Chinese club names. All of them, because the packs are dynamic imports and an
+ * offline player who switches language should not hit a wall. That list is generated below from what the
  * build actually produced rather than written by hand, so it cannot drift.
  *
  * ## The rule that matters
@@ -66,11 +66,12 @@ const version = createHash('sha256').update(built.join('|')).digest('hex').slice
  * The shell: everything a cold boot needs before the app can draw anything.
  *
  * Matched by shape rather than named, because the hashes change every build.
- * `index-*.js` is the entry, `index-*.css` the stylesheet, and `en-*.js` /
- * `zh-*.js` the two language packs. `clubs-zh-*.js` is left out — it is a
- * second-order chunk the Chinese build fetches after it has already drawn.
+ * `index-*.js` is the entry, `index-*.css` the stylesheet, `en-*.js` / `zh-*.js`
+ * the two language packs and `clubs-zh-*.js` the Chinese club names, which the
+ * Chinese pack is not complete without: it was left out once, and a Chinese
+ * player offline got an empty page.
  */
-const SHELL_PATTERNS = [/^index-.*\.js$/, /^index-.*\.css$/, /^en-.*\.js$/, /^zh-.*\.js$/];
+const SHELL_PATTERNS = [/^index-.*\.js$/, /^index-.*\.css$/, /^en-.*\.js$/, /^zh-.*\.js$/, /^clubs-zh-.*\.js$/];
 
 /*
  * Checked per pattern, not by counting matches.
@@ -78,10 +79,9 @@ const SHELL_PATTERNS = [/^index-.*\.js$/, /^index-.*\.css$/, /^en-.*\.js$/, /^zh
  * The first version compared one total against the number of patterns, which
  * passes on the wrong set: two files matching `index-*.js` and none matching
  * `zh-*.js` still totals four. That ships a precache with no Chinese language
- * pack, and the failure lands on a Chinese-speaking player offline — which no
- * gate plays, because the offline check runs in English on a phone.
+ * pack, and the failure lands on a Chinese-speaking player offline.
  */
-const shell = ['/'];
+const shell = ['/', '/zh/'];
 const unmatched = [];
 for (const pattern of SHELL_PATTERNS) {
   const hits = built.filter((name) => pattern.test(name));
@@ -115,6 +115,23 @@ const SHELL = ${JSON.stringify(shell)};
  */
 const CACHEABLE = /^\\/(assets|fonts|crests|trophies|icons)\\//;
 
+/*
+ * How long a page may take before the copy on the phone is opened instead. A
+ * connection that hangs is worse than none: without this the player waits at a
+ * blank screen for as long as the browser is willing to.
+ */
+const PATIENCE_MS = 4000;
+
+/*
+ * The cached copy of a request. Vary is ignored: some servers send one on
+ * every file, and with it honoured a file stored at install never matches the
+ * request the page makes for it.
+ */
+const stored = async (request) => (await caches.open(CACHE)).match(request, { ignoreVary: true });
+
+/* A page of HTML is never the answer to a request for a script or a picture. */
+const isAsset = (response) => response.ok && !(response.headers.get('content-type') ?? '').includes('text/html');
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -125,7 +142,9 @@ self.addEventListener('install', (event) => {
       await Promise.all(
         SHELL.map((path) =>
           fetch(path, { cache: 'reload' })
-            .then((response) => (response.ok ? cache.put(path, response) : undefined))
+            .then((response) =>
+              response.ok && (path.endsWith('/') || isAsset(response)) ? cache.put(path, response) : undefined,
+            )
             .catch(() => {}),
         ),
       );
@@ -159,20 +178,26 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
+        const fetched = fetch(request).then(async (response) => {
+          // Only a good page is kept. An error page stored here would be what
+          // the player is shown the next time there is no connection.
+          if (response.ok) await (await caches.open(CACHE)).put(request, response.clone());
+          return response;
+        });
+        // This exact page, then the game. A content page falls back to the game
+        // itself rather than to nothing, which is the right answer for a player
+        // who is offline and wanted to play. (No backticks in this file below
+        // the template opener: it is a template literal, and one would end it.)
+        const copy = async () => (await stored(request)) ?? (await stored('/'));
+        event.waitUntil(fetched.catch(() => {}));
         try {
-          const fresh = await fetch(request);
-          const cache = await caches.open(CACHE);
-          cache.put(request, fresh.clone());
-          return fresh;
+          const slow = new Promise((resolve) => setTimeout(resolve, PATIENCE_MS));
+          const first = await Promise.race([fetched, slow]);
+          // A server that is down is the same to a player as no connection.
+          if (first && first.status < 500) return first;
+          return (await copy()) ?? first ?? (await fetched);
         } catch {
-          // Offline. The last copy of this page, or the last copy of any page.
-          const cache = await caches.open(CACHE);
-          // This exact page, then the shell. The Chinese twin and the content
-          // pages fall back to the game itself rather than to nothing, which is
-          // the right answer for a player who is offline and wanted to play.
-          // (No backticks in this file below the template opener: it is a
-          // template literal, and one would end it.)
-          return (await cache.match(request)) ?? (await cache.match('/')) ?? Response.error();
+          return (await copy()) ?? Response.error();
         }
       })(),
     );
@@ -183,13 +208,15 @@ self.addEventListener('fetch', (event) => {
   if (!CACHEABLE.test(url.pathname)) return;
   event.respondWith(
     (async () => {
-      const cache = await caches.open(CACHE);
-      const hit = await cache.match(request);
+      const hit = await stored(request);
       if (hit) return hit;
       const response = await fetch(request);
       // Only a real answer is worth keeping. A 404 crest has a generated badge
       // waiting for it in the app and must not be cached as the answer.
-      if (response.ok) cache.put(request, response.clone());
+      if (isAsset(response)) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)));
+      }
       return response;
     })(),
   );

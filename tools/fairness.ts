@@ -54,15 +54,15 @@ const ASSERT = process.argv.includes('--assert');
  * Careers per policy for the endings sweep.
  *
  * Much larger than the other sweeps, and the number is not arbitrary: the
- * rarest ending in the game is `goat` at **0.105%** of careers (20,000-career
- * balance sweep), so a thousand careers expects one of them and proves nothing
- * when it sees none. 2,500 per policy expects five, which is enough to tell
+ * rarest endings a random career can reach, `homegrown` and `frozen_out`, come
+ * up once or twice in a thousand (20,000-career balance sweep), so a thousand
+ * careers can see none and prove nothing. 2,500 per policy is enough to tell
  * "unreachable" from "rare" — and the sweep is seeded, so the answer is the
  * same on every run of a given engine. A failure here is a real change, never
  * a bad afternoon.
  *
  * It caught the deck expansion the first time it ran at 800: `goat` vanished
- * from the sample while the balance sweep still measured it at 0.105%. The
+ * from the sample while the balance sweep still measured it. The
  * sample was too small, not the ending unreachable — which is exactly the
  * distinction this number exists to make.
  */

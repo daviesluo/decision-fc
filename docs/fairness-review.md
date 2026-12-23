@@ -101,12 +101,19 @@ forking the state and applying each one:
 new decision kind, option prefix or resolver branch is covered the moment it can
 appear in a career, with nobody having to remember to extend this.
 
-One related family was checked statically rather than by simulation: an `Effect`
-field declared on a card but never applied by the resolver would promise
-something that cannot happen. All 24 declared fields are applied. The consequence
-lines shown on an option ("Ability +3", "Become a Regular Starter") cannot
-diverge at all — they are generated from the same effect object the engine
-applies.
+One related family was checked by reading instead: an `Effect` field declared on
+a card but never applied by the resolver would promise something that cannot
+happen. This section used to say that all 24 fields were applied, and it was
+wrong. `deferredOverall`, ability promised for next season, was printed on four
+cards and read by nothing, and three more lines could be printed with nothing
+behind them: a role he already had, a position without a name and an ability gain
+the season had no room for.
+
+It is asked by playing now. `packages/engine/src/cards.test.ts` applies every
+numeric field to real careers, one at a time, and requires something to change;
+its list is typed against `Effect`, so a new field cannot be declared without
+being asked. The same file holds each printed line to what then happens: the
+exact ability, the role, the position and the money.
 
 ## 3c. Was the player ever given a choice at all?
 
@@ -310,8 +317,9 @@ Achievements scores moved for everybody, so:
 - **Percentile anchors were regenerated** (`pnpm balance` → `DISTRIBUTIONS` in
   `apps/web/src/lib/game.ts`).
 - **Existing leaderboard entries are no longer comparable** with new ones. They
-  were computed under the old formula and cannot be recomputed, because the
-  server stores scores and not decision lists.
+  were computed under the old formula and cannot be recomputed. The server does
+  keep each run's decisions, but a list made under one set of rules rarely plays
+  under another: 10 of 200 survived when I tried it.
 - **The edge bundle redeploys on merge**, as it does for any engine change, so
   the server verifies against the same scoring the client uses.
 - **Saves in progress become unrankable**, which is the existing, deliberate

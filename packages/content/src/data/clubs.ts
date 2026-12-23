@@ -17,6 +17,15 @@ import type { Club, ManagerStyle } from '@bg/engine';
  */
 type Row = [string, string, string, string, number, number, number, ManagerStyle, string, string];
 
+/** Clubs that sign only from one country, as club id → country id. */
+const SIGNS_ONLY: Record<string, string> = {
+  // Basque players in truth, and the engine knows nationalities, not regions.
+  athletic: 'esp',
+};
+
+/** Clubs whose players pay no income tax in a country that has one. */
+const TAX_FREE = new Set(['monaco']);
+
 const ROWS: Row[] = [
   // ======================================================= ENGLAND — Premier
   ['man-city',   'eng.1', 'Manchester City',      'Man City',   93, 99, 96, 'possession',  '#6CABDD', '#1C2C5B'],
@@ -33,7 +42,7 @@ const ROWS: Row[] = [
   ['everton',    'eng.1', 'Everton',              'Everton',    65, 60, 70, 'counter',   '#003399', '#FFFFFF'],
   ['fulham',     'eng.1', 'Fulham',               'Fulham',     66, 63, 71, 'possession',  '#FFFFFF', '#000000'],
   ['brentford',  'eng.1', 'Brentford',            'Brentford',  68, 58, 76, 'counter',   '#E30613', '#FFFFFF'],
-  ['wolves',     'eng.2', 'Wolverhampton',        'Wolves',     52, 52, 66, 'gegenpress',     '#FDB913', '#231F20'],
+  ['wolves',     'eng.2', 'Wolverhampton Wanderers', 'Wolves',     52, 52, 66, 'gegenpress',     '#FDB913', '#231F20'],
   ['forest',     'eng.1', 'Nottingham Forest',    'Forest',     62, 62, 66, 'counter',     '#DD0000', '#FFFFFF'],
   ['bournemouth','eng.1', 'Bournemouth',          'Bournemouth',72, 58, 72, 'gegenpress',  '#DA291C', '#000000'],
   ['leeds',      'eng.1', 'Leeds United',         'Leeds',      63, 58, 68, 'possession',  '#FFCD00', '#1D428A'],
@@ -169,7 +178,7 @@ const ROWS: Row[] = [
   ['le-mans',    'fra.1', 'Le Mans FC',           'Le Mans',    40, 28, 58, 'counter',     '#FFCC00', '#CC0000'],
 
   // ======================================================== FRANCE — Ligue 2
-  ['saint-e',    'fra.2', 'Saint-Étienne',        'Saint-É',    42, 34, 70, 'gegenpress',  '#009A44', '#FFFFFF'],
+  ['saint-e',    'fra.2', 'Saint-Étienne',        'St-Étienne', 42, 34, 70, 'gegenpress',  '#009A44', '#FFFFFF'],
   ['montpellier','fra.2', 'Montpellier HSC',      'Montpellier',44, 34, 64, 'counter',     '#003DA5', '#FF7F27'],
   ['reims',      'fra.2', 'Stade de Reims',       'Reims',      43, 32, 66, 'possession',  '#DA291C', '#FFFFFF'],
   ['metz',       'fra.2', 'FC Metz',              'Metz',       40, 30, 62, 'low_block',   '#8B0000', '#FFFFFF'],
@@ -257,5 +266,7 @@ export const CLUBS: readonly Club[] = ROWS.map(
     training,
     managerStyle,
     colors: [c1, c2] as [string, string],
+    ...(SIGNS_ONLY[id] ? { signsOnly: SIGNS_ONLY[id] } : {}),
+    ...(TAX_FREE.has(id) ? { taxFree: true } : {}),
   }),
 );

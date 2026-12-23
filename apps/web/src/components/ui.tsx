@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { useI18n } from '../lib/i18n';
 
 /**
  * Primitives.
@@ -14,6 +15,7 @@ export function Screen({
   middle,
   bottom,
   side,
+  whole = false,
 }: {
   top?: ReactNode;
   middle?: ReactNode;
@@ -32,9 +34,21 @@ export function Screen({
    * size and no chance of the two drifting apart.
    */
   side?: ReactNode;
+  /**
+   * The middle is never cut: when the three bands need more than the window,
+   * the screen scrolls. For the career, where the middle holds the sentence
+   * that says what the last answer did, and a long card on a short phone sliced
+   * it through the letters.
+   */
+  whole?: boolean;
 }) {
   const column = (
-    <div className="flex h-full w-full max-w-[480px] flex-col overflow-hidden">
+    <div
+      data-screen
+      className={`flex h-full w-full max-w-[480px] flex-col short:block short:overflow-y-auto ${
+        whole ? 'overflow-x-hidden overflow-y-auto' : 'overflow-hidden'
+      }`}
+    >
       {top ? (
         <div className="shrink-0 px-4" style={{ paddingTop: 'calc(var(--safe-top) + 10px)' }}>
           {top}
@@ -51,7 +65,7 @@ export function Screen({
           safe area is now reserved whatever the height turns out to be. */}
       {middle !== undefined ? (
         <div
-          className="min-h-0 flex-1 overflow-hidden px-4 pt-3"
+          className={`flex-1 px-4 pt-3 short:overflow-visible ${whole ? 'min-h-fit' : 'min-h-0 overflow-hidden'}`}
           style={top ? undefined : { paddingTop: 'calc(var(--safe-top) + 12px)' }}
         >
           {middle}
@@ -112,7 +126,7 @@ export function Button({
 }: {
   children: ReactNode;
   onClick?: () => void;
-  variant?: 'primary' | 'ghost' | 'quiet';
+  variant?: 'primary' | 'ghost' | 'quiet' | 'danger';
   /**
    * `sm` is for two buttons sharing a row. It is a prop rather than a
    * `text-[…]` in `className` because both would be arbitrary-value utilities
@@ -125,8 +139,8 @@ export function Button({
 }) {
   const base =
     size === 'sm'
-      ? 'display w-full min-h-[50px] rounded-xl px-2 text-[14px] font-bold uppercase tracking-wide transition-all duration-150 active:scale-[0.985] disabled:opacity-40'
-      : 'display w-full min-h-[52px] rounded-xl px-5 text-[19px] font-bold uppercase tracking-wide transition-all duration-150 active:scale-[0.985] disabled:opacity-40';
+      ? 'display w-full min-h-[50px] rounded-xl px-2 text-lead font-bold uppercase tracking-wide transition-all duration-150 active:scale-[0.985] disabled:opacity-40'
+      : 'display w-full min-h-[52px] rounded-xl px-5 text-title font-bold uppercase tracking-wide transition-all duration-150 active:scale-[0.985] disabled:opacity-40';
   // `hover:` is already `@media (hover: hover)` in Tailwind, so none of this
   // latches on a phone after a tap — which is the whole reason these were
   // missing rather than an oversight. With a mouse, a button that does not
@@ -135,7 +149,8 @@ export function Button({
     primary:
       'bg-lime-500 text-turf-950 shadow-[0_8px_24px_-8px_rgb(155_238_22/0.6)] active:bg-lime-400 hover:bg-lime-400 hover:shadow-[0_10px_30px_-8px_rgb(155_238_22/0.75)]',
     ghost: 'bg-white/[0.07] text-chalk border border-white/12 hover:bg-white/[0.12] hover:border-white/25',
-    quiet: 'text-white/50 hover:text-white/80',
+    quiet: 'text-white/55 hover:text-white/80',
+    danger: 'bg-loss text-turf-950 active:bg-loss/85 hover:bg-loss/85',
   }[variant];
   return (
     <button className={`${base} ${styles} ${className}`} onClick={onClick} disabled={disabled}>
@@ -158,7 +173,7 @@ export function Pill({
     gold: 'bg-gold/15 text-gold',
   }[tone];
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-[3px] text-[11px] font-semibold leading-none ${tones}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-[3px] text-note font-semibold leading-none ${tones}`}>
       {children}
     </span>
   );
@@ -197,8 +212,8 @@ export function StatCell({
   const color = { default: 'text-chalk', accent: 'text-lime-400', gold: 'text-gold' }[tone];
   return (
     <div className="min-w-0 text-center">
-      <div className={`num text-[22px] font-bold leading-none ${color}`}>{value}</div>
-      <div className="mt-1 truncate text-[9px] font-semibold uppercase tracking-[0.1em] text-white/40">
+      <div className={`num text-title font-bold leading-none ${color}`}>{value}</div>
+      <div className="mt-1 truncate text-micro font-semibold uppercase tracking-[0.1em] text-white/55">
         {label}
       </div>
     </div>
@@ -208,7 +223,7 @@ export function StatCell({
 export function SectionLabel({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-2 flex items-center gap-2">
-      <span className="display shrink-0 text-[11px] font-bold uppercase tracking-[0.18em] text-white/40">
+      <span className="display shrink-0 text-note font-bold uppercase tracking-[0.18em] text-white/55">
         {children}
       </span>
       <span className="rule flex-1" />
@@ -218,14 +233,57 @@ export function SectionLabel({ children, right }: { children: ReactNode; right?:
 }
 
 export function Delta({ value }: { value: number }) {
-  if (value === 0) return <span className="num text-white/30">—</span>;
+  if (value === 0) return <span className="num text-white/55">—</span>;
   const up = value > 0;
   return (
-    <span className={`num text-[13px] font-bold ${up ? 'text-gain' : 'text-loss'}`}>
+    <span className={`num text-body font-bold ${up ? 'text-gain' : 'text-loss'}`}>
       {up ? '▲' : '▼'}
       {Math.abs(value)}
     </span>
   );
+}
+
+/**
+ * The phone's Back button closes a sheet.
+ *
+ * Opening one adds an entry to the browser's history and closing it takes that
+ * entry away again, whichever way it was closed. Without this, Back pressed over
+ * an open sheet left the game, which is not what anybody pressing it meant.
+ *
+ * One listener and one list for the whole app, because sheets stack: the guide
+ * opens on top of settings, and Back has to close the guide.
+ */
+const openSheets: { close: () => void }[] = [];
+let ownSteps = 0;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    if (ownSteps > 0) {
+      ownSteps -= 1;
+      return;
+    }
+    openSheets.pop()?.close();
+  });
+}
+
+function useBackCloses(open: boolean, onClose: () => void): void {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const entry = { close: () => close.current() };
+    openSheets.push(entry);
+    window.history.pushState({ sheet: openSheets.length }, '');
+    return () => {
+      const at = openSheets.indexOf(entry);
+      if (at === -1) return; // Closed by Back, which has used the entry up.
+      openSheets.splice(at, 1);
+      ownSteps += 1;
+      window.history.back();
+    };
+  }, [open]);
 }
 
 /**
@@ -252,12 +310,44 @@ export function Sheet({
   title: string;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
+  const sheet = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useBackCloses(open, onClose);
+
+  /**
+   * The focus goes into the sheet, stays there while it is open, and goes back
+   * to what opened it. A sheet covers the page for the eye; without this it did
+   * not for a keyboard or a screen reader, which went on reading the card
+   * underneath.
+   */
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement;
+    panel.current?.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [open]);
+
   // Escape closes it. Costs nothing on a phone, and is the first thing anybody
-  // on a keyboard tries.
+  // on a keyboard tries. Only the sheet on top answers: with the guide open over
+  // settings, one press used to close both.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
+      if ([...document.querySelectorAll('[data-sheet]')].at(-1) !== sheet.current) return;
       if (event.key === 'Escape') onClose();
+      if (event.key !== 'Tab' || !panel.current) return;
+      const stops = [...panel.current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input, textarea')];
+      const first = stops[0];
+      const last = stops.at(-1);
+      const at = document.activeElement;
+      if (!first || !last) return;
+      if (event.shiftKey ? at === first || at === panel.current : at === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -265,10 +355,17 @@ export function Sheet({
 
   if (!open) return null;
   return (
-    <div data-sheet className="fixed inset-0 z-50 flex flex-col justify-end">
-      <button className="absolute inset-0 bg-black/65 backdrop-blur-[2px]" onClick={onClose} aria-label="close" />
+    <div ref={sheet} data-sheet className="fixed inset-0 z-50 flex flex-col justify-end">
+      {/* For a finger or a mouse. The labelled button inside is the one a
+          keyboard reaches. */}
+      <div aria-hidden className="absolute inset-0 bg-black/65 backdrop-blur-[2px]" onClick={onClose} />
       <div
-        className="animate-rise relative mx-auto w-full max-w-[480px] overflow-y-auto rounded-t-2xl border-t border-white/12 bg-turf-900 px-4 pt-4"
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className="animate-rise relative mx-auto w-full max-w-[480px] overflow-y-auto rounded-t-2xl border-t border-white/12 bg-turf-900 px-4 pt-4 outline-none"
         style={{
           paddingBottom: 'calc(var(--safe-bottom) + 16px)',
           // Never taller than the space below the status bar, whatever height
@@ -277,10 +374,12 @@ export function Sheet({
         }}
       >
         <div className="mb-3 flex items-center justify-between">
-          <span className="display text-[17px] font-bold uppercase tracking-wide">{title}</span>
+          <h2 className="display text-title font-bold uppercase tracking-wide">{title}</h2>
           <button
+            data-sheet-close
             onClick={onClose}
-            className="rounded-lg bg-white/10 px-3 py-1 text-[13px] font-semibold transition-colors hover:bg-white/20"
+            aria-label={t('common.close')}
+            className="-my-1.5 flex h-11 w-11 items-center justify-center rounded-lg bg-white/10 text-body font-semibold transition-colors hover:bg-white/20"
           >
             ✕
           </button>
@@ -288,5 +387,27 @@ export function Sheet({
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * A short list, not a paragraph.
+ *
+ * The three explainer sheets each opened with a block of four or five
+ * sentences, and a block of four or five sentences on a phone is a block
+ * nobody finishes. One idea per line, the name of the thing in white, the rest
+ * in grey — the same shape the "How to play" sheet already used and the only
+ * one of the three anybody read.
+ */
+export function Bullets({ items }: { items: React.ReactNode[] }) {
+  return (
+    <ul className="space-y-2.5 text-body leading-snug text-white/60">
+      {items.map((item, i) => (
+        <li key={i} className="flex gap-2">
+          <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-lime-500" />
+          <span>{item}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

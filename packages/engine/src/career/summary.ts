@@ -76,20 +76,20 @@ function seasonOutput(stats: SeasonStats): number {
  * `pnpm fairness --assert` fails the build if the spread reopens.
  */
 const OUTPUT_PAR: Record<Position, number> = {
-  GK: 1.59,
-  CB: 2.07,
-  LB: 2.01,
-  RB: 2.01,
-  CDM: 1.74,
-  CM: 1.76,
-  CAM: 1.74,
+  GK: 1.55,
+  CB: 1.90,
+  LB: 1.86,
+  RB: 1.86,
+  CDM: 1.54,
+  CM: 1.56,
+  CAM: 1.52,
   // LM/RM are retired as playable positions; the par stays so a legacy save
   // that carries one still scores against its own shirt, not against 1.
-  LM: 1.73,
-  RM: 1.73,
-  LW: 2.33,
-  RW: 2.33,
-  ST: 2.42,
+  LM: 1.50,
+  RM: 1.50,
+  LW: 1.98,
+  RW: 1.98,
+  ST: 2.19,
 };
 
 /**
@@ -359,22 +359,33 @@ export const ENDINGS: readonly Ending[] = [
    * A World Cup is a tournament a career gets four or five shots at and a
    * nation has to be good enough to reach — making it mandatory meant an
    * Icelandic Messi could not be the greatest, which is the wrong reason to be
-   * shut out. Measured at **0.350%** over 8,000 random-play careers.
+   * shut out.
    *
-   * **The score bar is 5,300, not 6,000, since 2026-09-23**, and only the bar
-   * moved. Making a medal worth the minutes behind it took about a tenth off
-   * every legacy score (median 1,750 → 1,584), and the GOAT rate fell with it
-   * to 0.25% — the game's hardest ending made harder as a side effect of a fix
-   * to something else. It was put back. 5,300 is the old bar
-   * scaled by the same tenth and measures **0.355%** over 20,000 careers, on
-   * target. The award condition was left alone on purpose: it alone caps the
-   * rate at 0.40% whatever the bar, so going higher would mean changing what a
-   * GOAT *is*, which nobody asked for.
+   * **The bar is set by two readings, not one.** 0.35% of careers played at
+   * random, and about 1% of careers played the way people play them: a
+   * sensible club, and a gamble more often than not. It used to be set by the
+   * first alone, and real play met the ending thirteen times as often, because
+   * gambling was always right. With the deck repriced the two are close enough to
+   * hold together, and 6,200 is where they meet: 0.42% over 20,000 careers and
+   * 1.1% over 9,000. The award condition caps the first at about 0.65% whatever
+   * the bar.
    */
-  { id: 'goat', rarity: 90, when: (s, l) => l >= 5300 && (awardCount(s, 'ballon_dor') >= 3 || (awardCount(s, 'ballon_dor') >= 2 && has(s, 'world_cup'))) },
+  { id: 'goat', rarity: 90, when: (s, l) => l >= 6200 && (awardCount(s, 'ballon_dor') >= 3 || (awardCount(s, 'ballon_dor') >= 2 && has(s, 'world_cup'))) },
   { id: 'ballon_dor_winner', rarity: 82, when: (s) => awardCount(s, 'ballon_dor') >= 1 },
   { id: 'world_champion', rarity: 78, when: (s) => has(s, 'world_cup') },
-  { id: 'continental_king', rarity: 74, when: (s) => has(s, 'continental_elite', 2) },
+  {
+    /* The Champions League, twice. Every continent has a competition in that
+       slot, and the ending is called King of Europe, so only Europe's count. */
+    id: 'continental_king',
+    rarity: 74,
+    when: (s, _l, world) => {
+      const leagues = new Map(world.leagues.map((x) => [x.id, x]));
+      const countries = new Map(world.countries.map((x) => [x.id, x]));
+      const inEurope = (leagueId: string) =>
+        countries.get(leagues.get(leagueId)?.countryId ?? '')?.confederation === 'UEFA';
+      return s.seasons.filter((x) => x.trophies.includes('continental_elite') && inEurope(x.leagueId)).length >= 2;
+    },
+  },
   { id: 'one_club_legend', rarity: 70, when: (s) => clubsPlayedFor(s).size === 1 && s.seasons.length >= 12 },
   {
     /* Champion in three different countries — the thing only a genuinely
@@ -463,22 +474,31 @@ export const ENDINGS: readonly Ending[] = [
        and the more common of the two in real football. */
     id: 'boy_wonder',
     rarity: 40,
-    /* Seventy-six by twenty, not seventy-eight. The bar was set when a boy on
-       a bench developed as fast as one playing every week; now that minutes
-       scale development, an eighteen-year-old genuinely ahead of his peers
-       reaches a lower number, and this ending fell to 0.17% of careers. The
-       story is unchanged — good very young, and that was as good as it got. */
+    /* The bar follows the growth table: it is where a boy genuinely ahead of
+       his age stands at twenty, so when the early rows come down, it does too.
+       Seventy-four keeps this at three or four careers in a thousand. */
     when: (s) =>
-      s.seasons.some((x) => x.age <= 20 && x.overallEnd >= 76) &&
+      s.seasons.some((x) => x.age <= 20 && x.overallEnd >= 74) &&
       s.totals.peakOverall < 86 &&
       s.seasons.length >= 12,
   },
   { id: 'glass_talent', rarity: 38, when: (s) => s.seasons.filter((x) => x.injuryWeeks > 12).length >= 4 && s.totals.peakOverall >= 80 },
   {
-    /* Came back from an injury that took real ability away and still peaked. */
+    /* Lost real ability to injuries and was better afterwards than he had ever
+       been. The order is the story: four in five of the careers this used to
+       fit had peaked first and been hurt on the way down. */
     id: 'comeback',
     rarity: 36,
-    when: (s) => s.totals.lastingInjuryDamage >= 4 && s.totals.peakOverall >= 82,
+    when: (s) => {
+      let lost = 0;
+      let best = 0;
+      for (const season of s.seasons) {
+        if (lost >= 3 && season.overallEnd >= 80 && season.overallEnd > best) return true;
+        lost += season.injuryLasting;
+        best = Math.max(best, season.overallEnd);
+      }
+      return false;
+    },
   },
   {
     /* Went up, and went up again: the lower-league career that climbs. */
@@ -487,7 +507,7 @@ export const ENDINGS: readonly Ending[] = [
     when: (s) => s.seasons.filter((x) => x.promoted).length >= 3,
   },
   {
-    /* Seven countries. A shape of career, not an honour — hence below the
+    /* Six countries. A shape of career, not an honour — hence below the
        three-country champion, which is one.
      *
      * The gate was five, and `pnpm balance` put this ending on **27.32%** of
@@ -495,7 +515,7 @@ export const ENDINGS: readonly Ending[] = [
      * and was told the notable thing about it was that he had moved abroad a
      * few times. Five countries over twenty seasons is what an ordinary career
      * does, not a shape worth naming — the same fault `journeyman` was fixed
-     * for. Seven is a player who never stopped. */
+     * for. Six is a player who never stopped. */
     id: 'globetrotter',
     rarity: 30,
     when: (s, _l, world) => countriesPlayedIn(s, world).size >= 6,

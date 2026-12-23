@@ -110,7 +110,7 @@ export const COUNTRY_NAMES: Record<string, { en: string; zh: string }> = {
   sgp: { en: 'Singapore', zh: '新加坡' },
   mli: { en: 'Mali', zh: '马里' },
   bfa: { en: 'Burkina Faso', zh: '布基纳法索' },
-  cod: { en: 'DR Congo', zh: '刚果民主共和国' },
+  cod: { en: 'DR Congo', zh: '刚果（金）' },
   zam: { en: 'Zambia', zh: '赞比亚' },
   cpv: { en: 'Cape Verde', zh: '佛得角' },
   gnb: { en: 'Guinea-Bissau', zh: '几内亚比绍' },

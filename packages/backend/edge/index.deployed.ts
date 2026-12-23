@@ -1,7 +1,8 @@
 /**
  * career-submit — leaderboard submission with server-side replay verification.
  *
- * POST { seed, pace, identity, decisions, claimed: { legacy, gross, fees } }
+ * POST { seed, pace, identity: { countryId, position, archetype }, decisions,
+ *        claimed: { legacy, gross, fees, peakValue } }
  *
  * The submitted career is replayed through the exact same simulation engine the
  * client runs. If the claimed scores do not reproduce, the submission is
@@ -59,7 +60,12 @@ function engine(): Promise<Engine> {
     }
     const b64 = btoa(binary);
     return (await import(`data:text/javascript;base64,${b64}`)) as Engine;
-  })();
+  })().catch((error) => {
+    // One failed download must not be the answer for as long as this instance
+    // lives. The next request tries again.
+    enginePromise = null;
+    throw error;
+  });
   return enginePromise;
 }
 

@@ -30,11 +30,8 @@ built. The app asks for `.webp`, the repository keeps both, and neither
 **Forgetting the tool is loud, not silent.** A PNG with no twin fails the
 build, because the alternative is worse than a broken image: a crest the site
 cannot serve becomes a generated badge, so the game would look perfectly fine
-with every real badge quietly gone. It is not a 404 that triggers the fallback,
-either — Cloudflare serves this site with the single-page-application fallback,
-so a missing file answers **200 `text/html`** (checked against the live site)
-and the browser falls back because it cannot decode the index page as a
-picture.
+with every real badge quietly gone. A missing file answers 404 with the site's
+not-found page, and the browser falls back because that is not a picture.
 
 **The conversion is deliberately not part of the build.** It was, for one
 commit, through Chromium's canvas — which made the production build depend on a

@@ -78,15 +78,15 @@ export function RatingChip({
         style={{ background: skin.background, color: skin.ink, borderColor: skin.border }}
       >
         {label ? (
-          <span className="display text-[8px] font-bold uppercase tracking-[0.14em] opacity-60">{label}</span>
+          <span className="display text-micro font-bold uppercase tracking-[0.14em] opacity-60">{label}</span>
         ) : null}
-        <span className="num text-[26px] font-bold leading-none">{overall}</span>
+        <span className="num text-hero font-bold leading-none">{overall}</span>
       </div>
     );
   }
   return (
     <span
-      className="num inline-flex h-[18px] w-full items-center justify-center rounded-md text-[11px] font-bold leading-none"
+      className="num inline-flex h-[18px] w-full items-center justify-center rounded-md text-note font-bold leading-none"
       style={{ background: skin.background, color: skin.ink }}
     >
       {overall}

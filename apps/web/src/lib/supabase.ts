@@ -26,8 +26,8 @@ export const SUPABASE_ANON_KEY: string =
  *
  * `decisionfc.com` is the site; `html-classic.itch.zone` is the iframe itch.io
  * serves the uploaded build from, and the people playing there are players like
- * any other. `www.decisionfc.com` has no DNS record today and is listed for the
- * day it does — the same reason `AD_HOSTS` lists it. Everything else —
+ * any other. `www.decisionfc.com` redirects to the site and is listed for the
+ * day it does not — the same reason `AD_HOSTS` lists it. Everything else —
  * localhost, a branch preview, a CI runner — is not, and this list is what
  * keeps it out of the numbers.
  *

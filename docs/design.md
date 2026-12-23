@@ -58,12 +58,30 @@ on every loan card.
 ### Growth, and the constant that decides how far a career can go
 
 Development is a table of age bands and talent profiles (`PROFILE_TABLES` in
-`model/growth.ts`). Minutes do **not** accelerate it; they only penalise a
-benched veteran from the fourth cycle on.
+`model/growth.ts`), scaled by coaching, form, minutes, private staff, lifestyle
+and whatever a card promised.
 
-That makes it **additive**: what a player gains has nothing to do with what he
-already is, so a career's peak is very nearly `start + the sum of his cycles`.
-Which makes the starting rating the single most load-bearing number in the game.
+It is **additive**: what a player gains has nothing to do with what he already
+is, so a career's peak is very nearly `start + the sum of his cycles`. Which
+makes the starting rating the single most load-bearing number in the game.
+
+**Part of a point is carried to the next season** (`DevelopmentCycle.carry`). It
+used to be rounded away, and since most seasons are worth two or three points, a
+year at ×1.2 rounded back to the same whole number: "you develop faster" did
+nothing in most of the seasons it was printed on, and neither did a good academy,
+good form or a private coach. With the remainder kept, all of them count, and the
+tables came down so that the median career still peaks where I want it.
+
+**Every position starts from the same rating.** The rating is a weighted sum of
+attributes, so a position that asks for few of them used to start higher: a
+centre-back at 53 against a central midfielder at 50, on the same talent, and
+three points at sixteen are three points for a career.
+
+**A card moves ability by exactly the number it prints** (`applyAbility` in
+`career/ability.ts`). The gain used to go into attributes and come back through
+the rating formula, which could turn a printed +2 into 1 or 3. Ability a card
+promises for later (`deferredOverall`) arrives a season later, on top of what the
+season earned.
 
 **Decline is bounded per season.** The age tables run negative after the peak,
 and a bad-form multiplier used to *divide* that loss — at the 0.5 floor it
@@ -85,9 +103,9 @@ country: the international goal model used to lump GK in with defenders.
 The growth table is tuned from a start of **OVR 50**. Careers used to start at a
 median of 44 — so every career ran six points behind for its entire length,
 peaked at a median of 75, and the biggest clubs (squad standard 88) were
-unreachable. `START_BASE` in `model/attributes.ts` puts the median on 50.
+unreachable. `START_RATING` in `model/attributes.ts` puts the median on 50.
 
-**Do not change `START_BASE` without re-running `pnpm balance` and updating the
+**Do not change `START_RATING` without re-running `pnpm balance` and updating the
 acceptance table and `DISTRIBUTIONS` together.**
 
 ### A market that reads like football
@@ -182,15 +200,17 @@ asserted by `pnpm plausibility` and `pnpm fairness`:
 - **No cliff between rows.** From one season's close to the next, a career
   loses at most 8 rating — curve, lasting injury and event-card costs inside
   one budget. The one exemption is a position switch, which reprices the player
-  honestly and prints the new position on the row.
+  honestly and prints the new position on the row. Even that has a price limit:
+  the card names the position and the ability it costs, and it is not dealt when
+  the best fit costs more than `MAX_POSITION_COST` (4).
 - **The mercy rule.** Three gambles landing red in a row force the fourth
   green. Deliberately unexplained in the game, in either language — the printed
   odds stay the odds of every ordinary roll, which `pnpm fairness` verifies
-  card by card and pooled over every gamble, with the forced rolls (2.7% of
+  card by card and pooled over every gamble, with the forced rolls (4.3% of
   gambles) left out of its tally, and it fails if any career sees four
-  straight reds. Counted in, the forced rolls lift the pooled figure 1.3
-  points above the printed odds (z = 4.1) — too little for any one card's
-  check to see, which is why the pooled check exists.
+  straight reds. Counting them in would put the pooled figure above the printed
+  odds by too little for any one card's check to see, which is why the pooled
+  check exists.
 
 Positions are down to ten: I retired LM and RM (the type keeps them so
 old saves replay; nothing generates them). The green bars on an offer row show
@@ -199,7 +219,8 @@ get there — not league strength, which the division name already carries.
 
 ### Forty-eight cards, and a career sees under half of them
 
-A career draws **20.7 event cards** at the standard pace (`tools/pace.ts`). When
+A career draws **20.9 event cards** at the standard pace (10.7 on quick, 36 on
+deep). When
 the deck was thirty, the 18.6 a career drew then dealt 62% of it, and the second
 career a player started was mostly cards they had already answered — while
 `events.ts` opened by claiming the pool was big enough that nothing needed to
@@ -214,6 +235,11 @@ family two thousand miles away, the coaching badges.
 Each one is still an `Effect` object — so the consequence printed on the option
 is generated from the thing the engine applies — and still fires at most once
 per career.
+
+**A card only goes to a player it describes.** The Thursday-night card needs a
+European season, the loan card names the level of the clubs on it, and each card
+lists the months it can happen in. Two cards in one season come in calendar
+order; when no month is left for one, another card is dealt.
 
 ### Every card has a face, and every offer says what kind of club it is
 
@@ -316,12 +342,37 @@ It found thirteen of thirty-nine:
 - **Two were coin flips with nothing on them** — the charity match risked an
   ankle against a cheque and both came to the same number.
 
-All of them are trades now: **35 of the deck's priced cards are a real
+All of them are trades now: **34 of the deck's priced cards are a real
 weighing-up, with 0 dominated, 0 flat, 0 free lunch, 0 free roll and 0 that risk
 points for no premium.** The referee card is the one worth naming, because the
 fix ran the other way — the *copy* had always said "three matches" and the
 *effect* took the season, so the effect changed to match the copy rather than
 the reverse.
+
+**Then real players showed that the prices were wrong.** In the finished
+careers of real players the gamble was taken 84% of the time, and it was the right answer: a good
+branch paid ability for good, a bad one mostly cost a rung for one season, the
+safe option did nothing, and always gambling earned 45% more legacy on average
+than always playing safe. `deck` had passed all of it, because its prices were
+guesses. They are measured now, by giving the same careers one thing at a time
+and comparing where they finish:
+
+| One of these | Legacy at retirement |
+|---|---|
+| A point of ability, won for good | +150 |
+| A point of ability, lost for good | −120 |
+| A rung in the squad for a season, won or lost | +11 / −25 |
+| A season at ×1.2 development | +40 |
+| Injury risk and trophy odds, for a season | single figures |
+
+So a bad branch that only cost a rung cost nothing. The rule since is that a
+gamble sets ability for good against ability for good, and the option beside it
+gives something small and certain. `pnpm skill` plays every career both ways,
+always gamble and always safe, and fails when the two are more than 10% apart.
+They are 0.5% apart, in the safe answers' favour.
+
+This makes a typical career a little weaker than it was, because taking every
+gamble no longer pays. The growth tables are the lever if I ever want it back.
 
 **And every downside now says why it happens, on the card, before the choice.**
 `effects` gives the price — "Ability −3 · Higher injury risk" — and the reason
@@ -360,8 +411,7 @@ stayed where it was. The number that says whether choice still matters did not
 move — 31% of the visible range either side of that change — and `pnpm skill
 --assert` now measures the best deliberate policy rather than `ambitious`
 specifically, on 1,600 seeds rather than 400, because at 400 the gate flaked
-either side of its own threshold. It reads **30%** today, after the trophy-share
-and minutes changes further down; the acceptance table carries the current
+either side of its own threshold. It reads **30%** today; the acceptance table carries the current
 number and this paragraph is about what deleting the button did.
 
 ### Every card is a decision
@@ -519,9 +569,47 @@ way division changes are, because the world is shared and immutable.
 
 ### You can see the ladder you are climbing
 
-The squad ladder is deterministic on purpose, so "three more rating points and I
-start here" is knowable — it was just only knowable by reading the engine. The
-header now says it: *+3 OVR to be a Regular Starter here*.
+The squad ladder is deterministic on purpose, so "am I good enough for them?" has
+an answer. The rating is on screen all career long and every offer names the role
+it promises. The role promised on a new contract holds for the season it was
+signed, at a new club and at the one he is already at, as far as his ability
+allows; after that the ladder decides again. The header shows the role the coming
+season would give him, so it always agrees with the card under it. A line in the
+header once counted down to the next role; I took it off, because the header is
+read at a glance and that was one number too many.
+
+### What happened last season, in one line
+
+The table shows what a season was; it does not say why. Under the result of the
+last choice, one line names the biggest thing the season did to him: an injury of
+eight weeks or more and what it cost for good, a year in which he hardly played, a
+promotion, a first cap, a first league title or a World Cup. It is one line: what
+happens once in a career comes first, then bad news, worst first, and an ordinary
+year has none (`seasonNote` in `apps/web/src/lib/game.ts`). When a career ends, the
+reason it ended stands above the button that closes it.
+
+### A deal that still runs is still a deal
+
+A club may offer less than he is on, and he may say no: while his contract has
+years left, staying on the terms he has is always one of the answers. The one
+exception is the last year of it, where running the deal down is the answer.
+
+Saying no signs nothing, so it changes nothing: the wage and the years are what
+they were. A new deal pays the bonus it prints, wherever the card came from, and
+the bonus is never more than half a year's wage for each year he signs.
+
+### Nothing is chosen by accident
+
+A new card takes no answer for its first half second, because it arrives under
+the finger that answered the last one. Retiring takes two taps on the same
+button, and giving up a career from the settings asks once more. An answer that
+does nothing says "Nothing changes" with a level mark beside it, not an arrow.
+
+### A result says what happened that week
+
+The line after a choice is read before the season is played, so it never says how
+the season went: no month, no starts, no goals. That is what the table and the
+one line about last season are for.
 
 ### Whether the manager's football suits you is your read
 
@@ -572,14 +660,15 @@ wrong about football, and it quietly made the loan ladder decorative, since the
 whole point of a loan is to get a boy minutes. Minutes now scale a season's
 gains, graded by role, alongside coaching and form.
 
-Together they flip the thing the review called the deepest problem in the game:
+Together they flipped the thing the review called the deepest problem in the game:
 **`shrewd` — go as high as you can and still play — now beats `ambitious`** on
 all three boards. It was the other way round, which meant the squad ladder the
 whole game is built on was decoration.
 
-The cost of that honesty is in the acceptance table below, and it is real: peak
-ability ≥90 fell from 6.5% of careers to 5.0%, and the median legacy score with
-it. A game where the bench is free produces better players than football does.
+A game where the bench is free produces better players than football does, so
+both the share of careers that peak at 90 and the median legacy score came down
+with it. A substitute's minutes count for less than a starter's in his goals and
+rating as well, so twenty good minutes a week are not a starter's season.
 
 ### Two sheets on the intro: how to play, and what changed
 
@@ -618,6 +707,11 @@ sheets and not one:
   the real football world behind it and that it is free and independently made.
 - **FAQ** — the practical questions, answered in a line each, with a link to the
   privacy policy.
+
+Beside them is **Send feedback**: a bug, an idea or a question, a thousand
+characters and a button (`components/FeedbackSheet.tsx`, `sql/005`). It asks for
+no name and no address and says what it sends. The words stay in the box until
+they have arrived.
 
 All of the copy is in the dictionaries under `settings.*` (`hb_*`, `ab_*`,
 `faq_*`); `SettingsSheet.tsx` holds only id lists, so there is never a sentence
@@ -670,8 +764,10 @@ abbreviations (GLS, AST, CS…) in English only because the full words measure
 
 ### The daily challenge
 
-Everybody in the world gets the same career today: same talent, same academy
-offers, same cards in the same order. Only the decisions differ.
+Everybody in the world gets the same football world today: the same talent, the
+same luck and the same pace. Which academies call and which cards arrive still
+depend on the position, the passport and the decisions, so two players see
+different careers out of one seed.
 
 It costs the engine nothing — a career already replays exactly from
 `seed + identity + decision list`, because that is what the anti-cheat re-runs —
@@ -695,6 +791,14 @@ one-off seed that is a field of one and the client does not show it; on the
 daily seed it is the whole field. The pace is in the key because a Deep career
 and a Speed career on one seed are not the same contest, which is why
 `DAILY_PACE` is fixed rather than inherited from the intro screen.
+
+**Only the first finish of the day is ranked** (my call, 2026-12-22). Every roll
+is the same the second time, so somebody going round again already knows how each
+gamble ends. The challenge can be played as often as anybody likes; after the
+first finish it is practice, it is not sent to any of the boards and the summary
+says so. There are no accounts, so "first" means first on this device
+(`countsForRanking` in `lib/daily.ts`), and clearing the browser's storage gets
+round it. A career given up half way does not use the day up.
 
 ### No career archive, and no reveal-speed control — both removed
 
@@ -728,7 +832,7 @@ in one career in five in this engine, so it swallowed them: `serial_winner` was
 reached by 0.08% of careers not because winning five leagues is rare, but
 because a player who does it almost certainly also has a hundred caps. Moving
 caps below the things that actually distinguish one great career from another
-took it from 20.7% to 12.7% and brought four endings back into view.
+nearly halved it and brought four endings back into view.
 
 `homegrown` — never left home — was reached by one career in twenty-five
 hundred, and the cause was the loan ladder: 95% of careers go out on loan, the
@@ -741,7 +845,7 @@ shadow of every ending that is a *thing that happened*. It is now five league
 titles: what a serial winner actually is, and true of careers that never won an
 individual honour — which is exactly when it should be the ending that fits.
 
-The one target still missed is that the two most common endings take 33.8% of
+The one target still missed is that the two most common endings take 34.9% of
 careers rather than 30%. `solid_pro` is the floor for any career worth 700
 legacy, and the honest way past it is more endings, not different thresholds.
 
@@ -749,7 +853,13 @@ legacy, and the honest way past it is more endings, not different thresholds.
 
 - **Money as a real route**: fees vs wages vs signing bonuses. Running a
   contract down is the wealth route's signature move — and it genuinely pays,
-  because a move with no fee collects the free-transfer bonus.
+  because a move with no fee collects the free-transfer bonus. Signing bonuses
+  count on the earnings board, tax is charged where he works rather than where he
+  was born, and a release clause is the most a club can be asked for, never the
+  least.
+- **Athletic Club sign only Spanish players** (`signsOnly` in `clubs.ts`). The
+  club's rule is about the Basque Country; the game knows a nationality and not a
+  birthplace, so this is as close as it comes.
 - **Position-true stat lines**: a centre-back's season reads as clean sheets and
   duels, a keeper's as saves and goals conceded.
 - **Twenty-five endings** from The Greatest to Nobody Called — a goalkeeper's
@@ -779,19 +889,23 @@ be selling the thing the game is for.
 - After that: **5s, 10s, 15s, 20s, then 30s.** Escalation prices the tenth
   replay of an afternoon, not the second.
 - **The ladder resets daily**, so coming back tomorrow is never punished.
-- **Every ad past the floor is skippable at halfway, and skipping still grants
-  the replay.** A rewarded ad that traps the player buys one angry session and
-  no second one.
-- **The reward is never withheld.** If the network is down, missing or throws,
-  the replay is granted anyway.
+- **Closing the video still grants the replay.** A rewarded ad that traps the
+  player buys one angry session and no second one.
+- **The reward is never withheld, and nobody waits for nothing.** Where there is
+  no network, and that is everywhere but the live site, the replay starts at
+  once. Where there is one and it has no video, or does not answer within four
+  seconds, the replay starts then.
+
+The seconds are what the game asks for. Google's network picks the video and its
+length itself, so on the live site the ladder is a policy and not a promise.
 
 **On a computer the ad is a panel, not a takeover.** It fills the game frame and
 leaves the rest of the browser alone — a full-screen interstitial on a 27-inch
 monitor is the single most hostile thing a free web game does, and a rewarded
 slot gains nothing from it. `tools/verify-ui.mjs --desktop` fails the build if
-the ad ever covers more than a third of the window. The honest limit: this
-governs *our* creative; a signed rewarded-video network renders its video in its
-own overlay and decides for itself how much of the viewport that takes.
+that panel ever leaves the frame. The honest limit: this governs the screen under
+the video; the network renders the video in its own overlay and decides for
+itself how much of the viewport that takes.
 
 `apps/web/src/lib/ads.ts` holds the policy and `AD_LADDER` is pinned by tests —
 changing a number there is a change to how the game earns.
@@ -801,9 +915,7 @@ changing a number there is a change to how the game earns.
 video to a plain web page with no native wrapper. It loads on `decisionfc.com`
 and nowhere else: not on localhost, not on a branch preview, not inside the
 itch.io iframe, because serving that script from a host outside the AdSense
-account is a policy violation. Off-domain — and on-domain if the network is
-down, missing or throws — the *creative* is the game's own house promo, and the
-countdown, skip, ladder and reward are complete and real either way. What
+account is a policy violation. What
 switches a real video on is the H5 Games Ads opt-in inside AdSense, not
 anything in this repository; `docs/monetisation.md` has the steps and the
 story of the build variable that used to be step four and silently earned
@@ -830,8 +942,8 @@ which is what it was and which read as a page that had failed to load.
 - **Scrollbars come back** where a fine pointer is present. A pane that scrolls
   and shows no bar reads as a pane with nothing more in it.
 - **From 1040px the career screen is two columns**: the decision at a phone's
-  width on the left, the career record standing beside it on the right and the
-  honours shelf filling the space the table left behind. That is how a career is
+  width on the left, and on the right the career record with the honours shelf
+  under it. That is how a career is
   read on a computer — the question and the record in view at once, rather than
   the record hidden behind the card. The frame widens only for the screen that
   has a second column to put in it: the intro, the identity picker and the
@@ -845,6 +957,9 @@ which is what it was and which read as a page that had failed to load.
 
 ### The share card carries a way back
 
+A career's three rankings say **Est.** until the server has answered, on the
+screen and on the card: before that they are the phone's own guess.
+
 The retirement screen renders the career onto a 1080×1920 canvas — the ending,
 the headline numbers, the honours — and every asset it draws is generated in
 code, because one cross-origin image taints the canvas and `toBlob` then throws.
@@ -856,7 +971,8 @@ Three things about it are load-bearing:
   scan it, and the words say the same thing without taking a corner of the
   picture. `web/lib/qr.ts` keeps the verified matrix in case it comes back.
 - **The surname is the player's call.** On by default, one tap off and the card
-  is rebuilt rather than covered up, so what is saved is what is shown.
+  is rebuilt rather than covered up, so what is saved is what is shown. Sharing
+  waits for the rebuilt one, and the file's own name never carries it.
 - **WeChat gets a data URL, everyone else an object URL.** WeChat's browser
   offers neither `navigator.share` nor a long-press menu on a `blob:` image, and
   long-press is the only way a card is shared there.
@@ -885,20 +1001,13 @@ that for every position rather than for two. The honours are the three the real
 world has trophies for, the Ballon d'Or, the Golden Boot and the Golden Glove,
 and **one medal**: the league Team of the Season.
 
-Position now decides **46%** of the achievements spread rather than 101% (1,000
-careers a position; the gate's 250 read 37%), and `pnpm fairness --assert` holds
-the line at 60%.
+Position now decides **26%** of the achievements spread rather than 101% (1,000
+careers a position; the gate's 250 read the same), and `pnpm fairness --assert` holds
+the line at 60%. It was 46% until every position started from the same rating.
 
-The deletion above is what took it from 47% to 55% when it was made: Defender of
-the Season was worth 160 points a win, and taking it off the shelf took 20% off a
-centre-back's median achievements score (2,575 → 2,061) and 8% off a full-back's.
 The Golden Boot and the Golden Glove are still there, because they are real
-trophies, so an attacker and a keeper still have a shirt-specific honour to win
-and a defender does not. **This is an open question**, not a settled number. I
-chose the medal by name, not its effect on the leaderboard, and closing the gap
-again is a design decision: weight Team of the Season by position, pay defensive
-output more against par or leave it and accept that the honours cabinet ranks
-the way football's does. The remainder is left alone on
+trophies, so an attacker and a keeper have a shirt-specific honour to win and a
+defender does not. That remainder is left alone on
 purpose: the transfer market genuinely pays more for goals, so a striker moves
 to bigger clubs and wins more there. That is football, not a scoring artefact.
 The whole audit — including the odds check and one leaderboard hole that is
@@ -960,8 +1069,8 @@ row. Two things keep it honest:
 
 `.github/workflows/seed-boards.yml` runs it every six hours, writing today and
 tomorrow. Every slot is one row for ever — its id is a hash of the day and the
-slot — so a late, doubled or skipped run changes nothing, and it refuses to
-seed at all unless the bundle the server is running is the one this commit
+slot — so a late, doubled or skipped run changes nothing, and it fails without
+seeding anything unless the bundle the server is running is the one this commit
 builds. See `packages/backend/sql/003-…` for the column, the clock and the
 archive.
 
@@ -988,34 +1097,35 @@ change is wrong or the target needs a new decision from me.
 
 | Check | Target | Current |
 |---|---|---|
-| Starting OVR at 16 | median 50 (the growth table's anchor) | p10 48, p50 50, p90 53 |
-| Peak OVR median | 79–83 | 81 |
-| Peak OVR ≥ 90 | 3–8% of careers | 4.96% (band runs to 8 for the 1,500-career CI smoke) — down from 6.51 because development now costs a player who does not play; see `minutesGrowthMultiplier` |
-| GOAT ending | < 0.65% of careers | **0.345%** (0.355% before the tactical-fit guarantee of 2026-09-23 reshuffled the windows) — my target of ≈0.35%. The trophy-share and minutes changes had pushed it down to 0.25% by taking a tenth off every legacy score; on 2026-09-23 the score bar came down by the same tenth (6,000 → 5,300) and nothing else moved: 21 careers in 20,000 went from Ballon d'Or Winner to GOAT, and every score distribution is identical. The award condition alone caps the rate at 0.40%. The 1,500-career smoke can read 0.0 here — at this rarity that sample sees five careers either way. |
+| Starting OVR at 16 | median 50 (the growth table's anchor) | p10 48, p50 51, p90 53 |
+| Peak OVR median | 79–83 | 80 |
+| Peak OVR ≥ 90 | 3–8% of careers | 6.46% (the 1,500-career smoke reads about a point either side) |
+| GOAT ending | < 0.65% of careers | **0.42%**, against my target of about 0.35%. That is a player who answers at random. One who usually takes the better offer and two gambles in three gets there in about 1.1% of 9,000 careers, one in ninety. The score bar is 6,200; it was 5,300 while cards printed ability they never paid. The award condition alone caps the random rate at about 0.65%, and the 1,500-career smoke can read 0.0 here |
 | Endings no career can reach | 0 | 0 of 25 (`pnpm fairness`, 5,000 careers) |
-| The two most common endings, combined | ≤ 30% of careers | 33.8% — `solid_pro` 21.3% and `centurion` 12.5%, down from 44.9%. Not met: `solid_pro` is the floor for any career worth 700 legacy, and the only way past it is more endings rather than different thresholds. |
-| Endings under 0.5% of random-play careers | only the ones meant to be lottery-rare | `one_club_legend` 0.00%, `homegrown` 0.17%, `frozen_out` 0.28%, `goat` 0.34%, `boy_wonder` 0.43%, `serial_winner` 0.45%. The first two are reached by *choosing* to stay — never signing elsewhere, never signing abroad — and a sweep that answers at random moves clubs every few seasons, so it is the wrong instrument for them entirely. That is why `pnpm fairness` plays a loyal policy as well as a random one, and both of them are reachable there. |
-| Highest career goals | < 800 (plausibility) | 548 |
+| The two most common endings, combined | ≤ 30% of careers | 34.9% — `solid_pro` 21.9% and `promotion_hero` 13.0%. Not met: `solid_pro` is the floor for any career worth 700 legacy, and the only way past it is more endings rather than different thresholds. |
+| Endings under 0.5% of random-play careers | only the ones meant to be lottery-rare | `one_club_legend` 0.01%, `frozen_out` 0.15%, `homegrown` 0.16%, `goat` 0.42%, `boy_wonder` 0.45%. `one_club_legend` and `homegrown` are reached by *choosing* to stay — never signing elsewhere, never signing in a second country — and a sweep that answers at random moves clubs every few seasons, so it is the wrong instrument for them entirely. That is why `pnpm fairness` plays a loyal policy as well as a random one, and both of them are reachable there. |
+| Highest career goals | < 800 (plausibility) | 596 |
 | League titles per league-season | ≈ 1 | 0.85 (asserted in tests) |
 | Elite continental cups per confederation-season | ≈ 1 | 0.85 (asserted in tests) |
 | Trophies per career | p50 ≤ 4 | 2 — the 26/27 trophy field is deeper, so silverware is scarcer |
-| Age a career peaks at | 26–30, and visibly different per player | p10 25, **p50 28**, p90 30 |
-| Retirement age | never before 35 | p10 35, p50 37, p90 38 |
+| Age a career peaks at | 26–30, and visibly different per player | p10 25, **p50 28**, p90 31 |
+| Retirement age | never before 35 | p10 35, p50 37, p90 39 |
 | Careers where a club the player was at changed division | the pyramid has to move under him | 87% — was 44% while reputation 70+ made a club unrelegatable; standing-based rates put promoted sides in the fight they are really in |
-| Careers with a loan spell | the loan is a chapter, not a coin flip | 95.3% (asserted) |
+| Careers with a loan spell | the loan is a chapter, not a coin flip | 95.7% (asserted) |
 | First senior loan in a big-five top flight | 0 — the first one is always the second tier | 0 (asserted in tests) |
-| Deliberate play beats unambitious | it is not a luck game | 63% of 1,600 seeds (`pnpm skill`, gate ≥60%) — the best deliberate policy is `shrewd`, and it beats random play on 70% |
-| Share of the visible range the player controls | choice against luck | 30% (`pnpm skill`; 29% before the tactical-fit guarantee of 2026-09-23) — **the September review's 40% target was not met**; see the note under this table |
-| The best deliberate policy | reading a role, not chasing a badge | **shrewd** beats `ambitious` on legacy, earnings and peak value (`pnpm skill`) — it was the other way round until the trophy-share and minutes changes |
-| Achievements spread across the ten playable positions | the board ranks players, not positions | 46% over 1,000 careers a position, 37% at the gate's 250 (gate ≤60%), was 101% (`pnpm fairness`) |
-| Gambles whose realised odds miss the printed number | 0 of 36 | 0 (`pnpm fairness`); pooled over all 41, +0.2 points (z = 0.68, gate ≤3σ), with the 2.7% of rolls the mercy rule forced left out |
+| Deliberate play beats unambitious | it is not a luck game | 63% of 1,600 seeds (`pnpm skill`, gate ≥60%) — the best deliberate policy is `shrewd`, and it beats random play on 60%. Median achievements are 1767 for `shrewd`, 1537 at random and 1466 for `unambitious`; the site quotes them, and `site-claims.test.ts` holds it to this line. It was 70% while pressing the gamble every time was itself a skill |
+| Always gamble against always safe | within ±10% on average legacy | −0.5% (`pnpm skill`), it was +45% before the deck was repriced |
+| Share of the visible range the player controls | choice against luck | 30% (`pnpm skill`) — **the September review's 40% target was not met**; see the note under this table |
+| The best deliberate policy | reading a role, not chasing a badge | **shrewd** beats `ambitious` on legacy, earnings and peak value (`pnpm skill`) |
+| Achievements spread across the ten playable positions | the board ranks players, not positions | 26% over 1,000 careers a position, and the same at the gate's 250 (gate ≤60%), was 101% (`pnpm fairness`) |
+| Gambles whose realised odds miss the printed number | 0 of 36 | 0 (`pnpm fairness`); pooled over all 41, +0.2 points (z = 0.51, gate ≤3σ), with the 4.4% of rolls the mercy rule forced left out |
 | Careers that see four red gambles in a row | 0 — the mercy rule | 0 of 2,500; the longest run is 3 (`pnpm fairness`) |
 | Card outcomes the engine cannot produce | 0 | 0 (`pnpm fairness`) |
-| Options that do not do what the card said | 0 | 0 of 6,552 (`pnpm fairness`) |
-| Cards that are not a decision (one option, or four) | 0 | 0 of 8,625 (`pnpm fairness`) |
+| Options that do not do what the card said | 0 | 0 of 6,549 (`pnpm fairness`), and `cards.test.ts` holds each printed line to what then happens |
+| Cards that are not a decision (one option, or four) | 0 | 0 of 8,615 (`pnpm fairness`) |
 | Transfer windows with nobody to join | 0 | 0 (`pnpm fairness`, asserted in tests) |
 | Season rating for a forward at 0.4–0.55 goals+assists a game | ≈7.0, a good season | 7.12 |
-| Mean peak OVR spread across the three paces | < 3 points | 1.66 (`tools/pace.ts`, 2,500 paired seeds a pace) |
+| Mean peak OVR spread across the three paces | < 3 points | 0.97 (`tools/pace.ts`, 2,500 paired seeds a pace) |
 | Windows with >1 spin-off club | 0 | 0 |
 | Spin-off shown to a wanted U28 | 0 | 0 |
 | Big-five top flight beside a second division in one window | 0 | 0 (asserted in tests) |
@@ -1055,40 +1165,31 @@ one of the first fourteen failed when first written; the failures are documented
 at the rule that now enforces them.
 
 Player types are held to the same standard and measured the same way (420
-careers each, all ten playable positions): retirement legacy within 0.7% and gross
-earnings within 1.7% across speed, technical and physical, while peak ability by
-22 stays ~2.5 points apart. See `ARCHETYPE_TILT` in `engine/model/growth.ts`.
+careers each, all ten playable positions): retirement legacy within 3% and gross
+earnings within 6% across speed, technical and physical, while ability by 22
+stays about 2.7 points apart. See `ARCHETYPE_TILT` in `engine/model/growth.ts`.
 
-**Pace is a length setting, and mostly not a difficulty setting.** Quick (a card
-every two seasons), standard (one a season) and deep (two a season) serve the
-same deck at different rates, so a card's lasting consequences are weighed
-against the rate it is served at (`PACE_EFFECT_SCALE` — a +4 on quick is a +6.4,
-a +4 on deep is a +3.4 that arrives more often).
+**Pace is a length setting, not a difficulty setting.** Quick deals an event card
+about every two seasons, standard one a season and deep up to two, on top of the
+transfer windows and loans everybody gets: 24, 35 and 48 choices in a whole
+career (300 careers a pace), which the title screen rounds to 25, 35 and 50. They serve the
+same deck at different rates, so two constants in `types.ts` keep them level:
 
-**Deep is still about a point and a half ahead, and these docs said 0.12
-until it was re-measured.** `npx tsx tools/pace.ts` over 2,500 paired seeds per
-pace puts quick on 80.62, standard on 80.85 and deep on **82.28** peak ability,
-and deep 12% clear of standard on the legacy median. The unit test could not
-see it: 150 careers a pace is not enough resolution for a gap that size, so it
-passed for as long as nothing widened the per-player spread.
+- `PACE_EFFECT_SCALE` weighs a card's lasting consequences against how often
+  cards come: ×1.4 on quick, ×1 on standard, ×0.74 on deep. Things that last a
+  season, a rung or a silverware chance, are never scaled, because they cannot
+  add up.
+- `PACE_GROWTH` moves ordinary development by a little the other way: ×1.04, ×1
+  and ×0.98. Deep deals three and a half times as many cards as quick, most cards
+  are worth taking, and no scale on the cards alone could buy that back without
+  rounding a printed +2 away to nothing.
 
-The cause is structural, not a constant that wants nudging. Deep deals three and
-a half times as many cards as quick; most cards are worth taking; and the things
-that carry the advantage — a rung of squad standing, a season's silverware odds
-— are season-bound, which is exactly what `scaleEffectToPace` is written *not*
-to touch. What it does scale is floored at ±1 so that a card can never round
-away to nothing, which is why taking the deep scale from 0.95 down to 0.72 moved
-peak ability only from 83.1 to 82.3. 0.86 is what the discount can honestly buy.
+`npx tsx tools/pace.ts` over 2,500 paired seeds puts quick on 79.77, standard on
+80.10 and deep on **80.74** peak ability, with median legacy of 1,444, 1,458 and
+1,464. Deep used to finish 12% clear of standard. Re-measure at that size after
+any change to the deck: the unit test plays 150 careers a pace, which cannot see
+a gap this small.
 
-Closing the rest means changing what a pace *is* — dealing deep a shallower deck
-rather than the same deck cheaper — and that is a design decision, not a
-tuning one. It is written down here rather than hidden behind a bound nobody
-reads.
-
-Note that `PACE_DECISIONS` genuinely drives the cadence now. It did not until
-this was re-timed: `cardsForSeason` hardcoded a stride of three for any rate
-below one, so the constant was decorative and quick saw 7.2 cards a career
-whatever it said. It sees 10.7 now. The residual on the legacy board is not
-ability: a pace that offers fewer cards also offers fewer chances to leave a
-club (the loyalty bonus) and fewer chances to accept a doping ban. Both are
-choices, so they stay.
+What is left on the legacy board is not ability. A pace that offers fewer cards
+also offers fewer chances to leave a club (the loyalty bonus) and fewer chances
+to accept a doping ban. Both are choices, so they stay.

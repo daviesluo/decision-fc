@@ -35,7 +35,9 @@ export function maybeRetire(state: CareerState, world: World): CareerState {
     const declineFactor = clamp((68 - player.overall) / 45, 0, 0.32);
     const ageFactor = clamp((player.age - 36) * 0.14, 0, 0.6);
     if (chance(rng, clamp(benchFactor + declineFactor + ageFactor, 0, 0.95))) {
-      return finishCareer(state, world, 'retirement.decline');
+      // The reason he is given has to match the season he has just had: a man
+      // who started every week was told his minutes had dried up.
+      return finishCareer(state, world, benchFactor > 0 ? 'retirement.decline' : 'retirement.age');
     }
   }
   return state;

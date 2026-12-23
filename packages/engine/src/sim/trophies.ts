@@ -414,7 +414,11 @@ export function simulateTrophies(rng: Rng, context: TrophyContext): TrophyResult
     if (decide(id, odds)) {
       trophies.push(id);
       // Winning the elite continental cup earns a shot at the Club World Cup.
-      if (context.continental === 'elite' && chance(rng, 0.3)) trophies.push('club_world_cup');
+      // The tournament is not held every year, and the rest of the world plays
+      // in it: the champions of a weaker continent win it far less often.
+      if (context.continental === 'elite' && chance(rng, 0.33 * Math.pow(league.strength, 2.5))) {
+        trophies.push('club_world_cup');
+      }
     }
   }
 
@@ -456,6 +460,9 @@ export function simulateTrophies(rng: Rng, context: TrophyContext): TrophyResult
     league.tier === 1 &&
     context.hasLowerDivision &&
     !wonLeague &&
+    // A final he won on a card is in the record. The row below has no room for
+    // a medal beside a relegation arrow, so the season that holds one stays up.
+    modifiers.forceTrophy === null &&
     chance(rng, clamp(relegationRate * (1 - swing), 0, 0.35));
   const promoted =
     league.tier > 1 && (wonLeague || chance(rng, clamp(promotionRate * (1 + swing), 0, 0.35)));

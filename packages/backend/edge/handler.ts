@@ -14,8 +14,8 @@
  */
 
 export interface Engine {
-  replay: (seed: string, pace: string, identity: unknown, decisions: string[], world: unknown) => any;
-  WORLD: unknown;
+  replay: (seed: string, pace: any, identity: any, decisions: string[], world: any) => any;
+  WORLD: { countries: readonly { id: string }[] };
 }
 
 /**
@@ -42,39 +42,47 @@ const json = (body: unknown, status = 200) =>
     headers: { ...CORS, 'Content-Type': 'application/json' },
   });
 
+/** The part of a player that changes the career the engine produces. */
+interface Player {
+  countryId: string;
+  position: string;
+  archetype: string;
+}
+
 interface Submission {
   seed: string;
   pace: 'quick' | 'standard' | 'deep';
-  identity: {
-    lastName: string;
-    shirtNumber: number;
-    foot: 'left' | 'right';
-    countryId: string;
-    position: string;
-    archetype: string;
-  };
+  /**
+   * What a player looks like, his name included, is not part of this. Older
+   * clients still send it and are still accepted; it is not read, checked or
+   * stored.
+   */
+  identity: Player;
   decisions: string[];
   /** `peakValue` is optional so clients that predate the board still verify. */
   claimed: { legacy: number; gross: number; fees: number; peakValue?: number };
 }
 
 /**
- * Stable dedup key so the same finished career cannot be submitted twice.
- * Identity is part of the key: the same seed and decision list produce a
- * different career for a different starting position or country, and those
- * must land as distinct runs, not dedupe into one.
+ * What makes two runs the same run: everything the replay reads, and nothing
+ * it does not. The same seed and decisions produce a different career for a
+ * different country, position or type, so those are in it. A shirt number is
+ * not, because the career behind it is the same one.
+ *
+ * `tools/seed-boards.ts` builds its rows with this function too.
  */
+export function runKey(seed: string, pace: string, player: Player, decisions: readonly string[]): string {
+  return [seed, pace, player.countryId, player.position, player.archetype, decisions.join(',')].join('|');
+}
+
 async function runHash(s: Submission): Promise<string> {
-  const id = s.identity;
-  const identityKey =
-    `${id.lastName}|${id.shirtNumber}|${id.foot}|${id.countryId}|${id.position}|${id.archetype}`;
-  const data = new TextEncoder().encode(`${s.seed}|${s.pace}|${identityKey}|${s.decisions.join(',')}`);
+  const data = new TextEncoder().encode(runKey(s.seed, s.pace, s.identity, s.decisions));
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+/** Read when it is needed, so that a test or a tool can import this file. */
+const env = (name: string): string | undefined => Deno.env.get(name);
 
 /**
  * Which rules scored this row.
@@ -101,14 +109,15 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
  * through the current engine (`tools/seed-boards.ts`,
  * `sql/003-a-board-played-by-the-final-engine.sql`).
  */
-const ENGINE_ID = (Deno.env.get('BUNDLE_SHA256') ?? 'unknown').slice(0, 12);
+const engineId = () => (env('BUNDLE_SHA256') ?? 'unknown').slice(0, 12);
 
 async function rest(path: string, init: RequestInit): Promise<Response> {
-  return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+  const key = env('SUPABASE_SERVICE_ROLE_KEY')!;
+  return fetch(`${env('SUPABASE_URL')}/rest/v1/${path}`, {
     ...init,
     headers: {
-      apikey: SERVICE_KEY,
-      Authorization: `Bearer ${SERVICE_KEY}`,
+      apikey: key,
+      Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
       ...(init.headers ?? {}),
     },
@@ -158,6 +167,25 @@ async function ranks(
 const SUBMITS_PER_MINUTE = 20;
 
 /**
+ * The part of an address that belongs to one customer.
+ *
+ * An IPv4 address is one line. An IPv6 customer is handed at least a /64, and
+ * a phone changes the other half by itself several times a day, so the first
+ * four groups are the caller and the rest is noise.
+ */
+export function network(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return mapped[1]!;
+  const [head = '', tail] = ip.toLowerCase().split('::');
+  const left = head.split(':').filter(Boolean);
+  const right = tail === undefined ? [] : tail.split(':').filter(Boolean);
+  const zeros = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
+  const groups = [...left, ...Array<string>(zeros).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
+/**
  * The caller, as a salted hash, for the limiter's bucket.
  *
  * Never the address itself. The database is given a hash and keeps it for an
@@ -192,8 +220,8 @@ async function callerBucket(request: Request): Promise<string> {
    * The exposure it leaves is bounded by retention: `bg_rate` keeps five
    * minutes (see `packages/backend/sql/002-…`).
    */
-  const salt = Deno.env.get('RATE_SALT') ?? 'decision-fc-submit';
-  const data = new TextEncoder().encode(`${ip}|${salt}`);
+  const salt = env('RATE_SALT') ?? 'decision-fc-submit';
+  const data = new TextEncoder().encode(`${network(ip)}|${salt}`);
   const digest = await crypto.subtle.digest('SHA-256', data);
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
   return `sub:${hex.slice(0, 32)}`;
@@ -224,136 +252,214 @@ async function underLimit(request: Request): Promise<boolean> {
   }
 }
 
+/**
+ * The largest body that could be a real career, with room to spare. Four
+ * hundred decisions of eighty characters is 33 KB; a deep career is about 2.
+ */
+const MAX_BODY_BYTES = 64 * 1024;
+
+/** The body as text, or null once it has proved too long to be a career. */
+async function readBody(request: Request): Promise<string | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  // Counted as it arrives: the header above is the caller's word for it.
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+const POSITIONS = ['GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
+const ARCHETYPES = ['pace', 'technical', 'physical'];
+const PACES = ['quick', 'standard', 'deep'];
+
+/**
+ * The submission, rebuilt from the fields this knows, or null.
+ *
+ * Rebuilt rather than checked: a field nobody asked for cannot then be stored
+ * by being forgotten about. Every field is bounded before it reaches the
+ * engine, because replay cost scales with the decision list.
+ */
+function parse(raw: string): Submission | null {
+  let body: any;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const id = body?.identity;
+  const claimed = body?.claimed;
+  const ok =
+    typeof body?.seed === 'string' &&
+    body.seed.length > 0 &&
+    body.seed.length <= 64 &&
+    PACES.includes(body.pace) &&
+    Array.isArray(body.decisions) &&
+    body.decisions.length <= 400 &&
+    body.decisions.every((d: unknown) => typeof d === 'string' && d.length > 0 && d.length <= 80) &&
+    typeof id?.countryId === 'string' &&
+    id.countryId.length <= 8 &&
+    POSITIONS.includes(id.position) &&
+    // The player type changes the career the engine produces, so a missing or
+    // unknown one would replay into a different run and fail verification.
+    ARCHETYPES.includes(id.archetype) &&
+    [claimed?.legacy, claimed?.gross, claimed?.fees].every((n) => typeof n === 'number') &&
+    // Older clients predate the peak-valuation board; they are still accepted
+    // and simply do not have that number checked.
+    (claimed.peakValue === undefined || typeof claimed.peakValue === 'number');
+  if (!ok) return null;
+  return {
+    seed: body.seed,
+    pace: body.pace,
+    identity: { countryId: id.countryId, position: id.position, archetype: id.archetype },
+    decisions: body.decisions,
+    claimed: { legacy: claimed.legacy, gross: claimed.gross, fees: claimed.fees, peakValue: claimed.peakValue },
+  };
+}
+
+/**
+ * How far ahead of this clock a phone's may run and still be playing today's
+ * challenge. The seed is the date, so without a limit tomorrow's field can be
+ * filled today.
+ */
+const DAILY_GRACE_MS = 10 * 60_000;
+
+function notYetPlayable(seed: string, now: number): boolean {
+  const day = seed.match(/^daily-(\d{4}-\d{2}-\d{2})$/)?.[1];
+  // A malformed date is NaN, and that is not a day anybody can play either.
+  return day !== undefined && !(Date.parse(`${day}T00:00:00Z`) <= now + DAILY_GRACE_MS);
+}
+
+/**
+ * What the status codes promise the client, which keeps a run it has not had an
+ * answer for: a 4xx is about the run and asking again would not change it, a
+ * 429 or a 5xx is about this moment and the run is worth sending again.
+ */
 export function createHandler(engine: () => Promise<Engine>) {
   return async (request: Request): Promise<Response> => {
-    if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
-    if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
-
-    // Before the body is even parsed, so a flood of malformed requests is
-    // capped too, and well before the replay, which is the expensive part.
-    if (!(await underLimit(request))) {
-      return new Response(JSON.stringify({ error: 'too many submissions' }), {
-        status: 429,
-        headers: { ...CORS, 'Content-Type': 'application/json', 'Retry-After': '60' },
-      });
-    }
-
-    let body: Submission;
     try {
-      body = await request.json();
-    } catch {
-      return json({ error: 'invalid json' }, 400);
-    }
-
-    // Every field is bounded before it reaches the engine: replay cost scales
-    // with the decision list, and unbounded strings would land in the database.
-    const POSITIONS = ['GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST'];
-    const ARCHETYPES = ['pace', 'technical', 'physical'];
-    if (
-      typeof body?.seed !== 'string' ||
-      body.seed.length === 0 ||
-      body.seed.length > 64 ||
-      !['quick', 'standard', 'deep'].includes(body?.pace) ||
-      !Array.isArray(body?.decisions) ||
-      body.decisions.length > 400 ||
-      body.decisions.some((d) => typeof d !== 'string' || d.length === 0 || d.length > 80) ||
-      typeof body?.identity?.lastName !== 'string' ||
-      body.identity.lastName.length > 40 ||
-      typeof body?.identity?.shirtNumber !== 'number' ||
-      !Number.isFinite(body.identity.shirtNumber) ||
-      !['left', 'right'].includes(body?.identity?.foot) ||
-      typeof body?.identity?.countryId !== 'string' ||
-      body.identity.countryId.length > 8 ||
-      !POSITIONS.includes(body?.identity?.position) ||
-      // The player type changes the career the engine produces, so a missing or
-      // unknown one would replay into a different run and fail verification.
-      !ARCHETYPES.includes(body?.identity?.archetype) ||
-      typeof body?.claimed?.legacy !== 'number' ||
-      typeof body?.claimed?.gross !== 'number' ||
-      typeof body?.claimed?.fees !== 'number' ||
-      // Older clients predate the peak-valuation board; they are still accepted
-      // and simply do not have that number checked.
-      (body?.claimed?.peakValue !== undefined && typeof body.claimed.peakValue !== 'number')
-    ) {
-      return json({ error: 'malformed submission' }, 400);
-    }
-
-    // ---- the anti-cheat: replay and compare -------------------------------
-    let final;
-    try {
-      const { replay, WORLD } = await engine();
-      final = replay(body.seed, body.pace, body.identity, body.decisions, WORLD);
+      return await handle(request, engine);
     } catch (error) {
-      return json({ error: `replay failed: ${(error as Error).message}` }, 422);
+      // Anything unforeseen. Without this the runtime answers for itself, with
+      // no CORS headers, and a browser reports that as being offline.
+      console.error('career-submit', error);
+      return json({ error: 'unavailable' }, 503);
     }
-    if (final.phase !== 'summary' || !final.retirement) {
-      return json({ error: 'decision list does not reach retirement' }, 422);
-    }
-
-    const actual = {
-      legacy: final.retirement.legacyScore,
-      gross: final.totals.grossEarnings,
-      fees: final.totals.transferFees,
-      peakValue: final.totals.peakMarketValue,
-    };
-    if (
-      actual.legacy !== body.claimed.legacy ||
-      actual.gross !== body.claimed.gross ||
-      actual.fees !== body.claimed.fees ||
-      (body.claimed.peakValue !== undefined && actual.peakValue !== body.claimed.peakValue)
-    ) {
-      return json({ error: 'claimed scores do not reproduce', actual }, 422);
-    }
-
-    // ---- store (idempotent on run_hash) -----------------------------------
-    const hash = await runHash(body);
-    const insert = await rest('bg_runs', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=ignore-duplicates' },
-      body: JSON.stringify({
-        seed: body.seed,
-        pace: body.pace,
-        identity: body.identity,
-        decisions: body.decisions,
-        run_hash: hash,
-        // Which rules scored it. See `ENGINE_ID`.
-        engine: ENGINE_ID,
-        legacy_score: actual.legacy,
-        gross_earnings: actual.gross,
-        transfer_fees: actual.fees,
-        peak_market_value: actual.peakValue,
-        peak_overall: final.totals.peakOverall,
-        ending_id: final.retirement.endingId,
-        country_id: body.identity.countryId,
-        seasons: final.seasons.length,
-      }),
-    });
-    if (!insert.ok && insert.status !== 409) {
-      return json({ error: `store failed: ${insert.status}` }, 500);
-    }
-
-    // ---- ranks ------------------------------------------------------------
-    const counts = await ranks(actual.legacy, actual.gross, actual.peakValue, body.seed, body.pace);
-    const board = (above: number, total: number) => ({
-      rank: above + 1,
-      total,
-      percent: total > 0 ? Math.max(0.01, Number((((above + 1) / total) * 100).toFixed(2))) : 100,
-    });
-
-    // The fourth board is everybody who played *this* world: same seed, same
-    // pace. On the daily challenge that is the whole field and it is the board
-    // the feature exists for; on a one-off seed it is a field of one and the
-    // client does not show it. The server needs no clock and no opinion about
-    // which seed today's is, so there is nothing here for a client to lie
-    // about.
-    return json({
-      verified: true,
-      boards: {
-        legacy: board(counts.above_legacy, counts.total),
-        wealth: board(counts.above_gross, counts.total),
-        value: board(counts.above_value, counts.total),
-        sameWorld: board(counts.seed_above, counts.seed_total),
-      },
-    });
   };
+}
+
+async function handle(request: Request, engine: () => Promise<Engine>): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
+  if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+
+  // Before the body is even parsed, so a flood of malformed requests is
+  // capped too, and well before the replay, which is the expensive part.
+  if (!(await underLimit(request))) {
+    return new Response(JSON.stringify({ error: 'too many submissions' }), {
+      status: 429,
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Retry-After': '60' },
+    });
+  }
+
+  const raw = await readBody(request);
+  if (raw === null) return json({ error: 'too large' }, 413);
+  const body = parse(raw);
+  if (!body) return json({ error: 'malformed submission' }, 400);
+  if (notYetPlayable(body.seed, Date.now())) return json({ error: 'that day has not started' }, 422);
+
+  // Fetching the engine can fail on its own, and that says nothing about the
+  // career, so it is not one of the refusals below.
+  const { replay, WORLD } = await engine();
+
+  // ---- the anti-cheat: replay and compare ---------------------------------
+  if (!WORLD.countries.some((country) => country.id === body.identity.countryId)) {
+    return json({ error: 'malformed submission' }, 400);
+  }
+  let final;
+  try {
+    // The name and the number are the replay's to fill in: it needs something
+    // there and nothing it works out depends on what.
+    const identity = { ...body.identity, lastName: '', shirtNumber: 10, foot: 'right' };
+    final = replay(body.seed, body.pace, identity, body.decisions, WORLD);
+  } catch (error) {
+    return json({ error: `replay failed: ${(error as Error).message}` }, 422);
+  }
+  // The replay stops at retirement and ignores whatever follows, so a longer
+  // list than the career would be the same career under another key.
+  if (final.phase !== 'summary' || !final.retirement || final.history.length !== body.decisions.length) {
+    return json({ error: 'decision list is not a finished career' }, 422);
+  }
+
+  const actual = {
+    legacy: final.retirement.legacyScore,
+    gross: final.totals.grossEarnings,
+    fees: final.totals.transferFees,
+    peakValue: final.totals.peakMarketValue,
+  };
+  if (
+    actual.legacy !== body.claimed.legacy ||
+    actual.gross !== body.claimed.gross ||
+    actual.fees !== body.claimed.fees ||
+    (body.claimed.peakValue !== undefined && actual.peakValue !== body.claimed.peakValue)
+  ) {
+    return json({ error: 'claimed scores do not reproduce', actual }, 422);
+  }
+
+  // ---- store (idempotent on run_hash) -------------------------------------
+  const insert = await rest('bg_runs', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=ignore-duplicates' },
+    body: JSON.stringify({
+      seed: body.seed,
+      pace: body.pace,
+      identity: body.identity,
+      decisions: body.decisions,
+      run_hash: await runHash(body),
+      // Which rules scored it. See `engineId`.
+      engine: engineId(),
+      legacy_score: actual.legacy,
+      gross_earnings: actual.gross,
+      transfer_fees: actual.fees,
+      peak_market_value: actual.peakValue,
+      peak_overall: final.totals.peakOverall,
+      ending_id: final.retirement.endingId,
+      country_id: body.identity.countryId,
+      seasons: final.seasons.length,
+    }),
+  });
+  if (!insert.ok && insert.status !== 409) {
+    return json({ error: `store failed: ${insert.status}` }, 503);
+  }
+
+  // ---- ranks --------------------------------------------------------------
+  const counts = await ranks(actual.legacy, actual.gross, actual.peakValue, body.seed, body.pace);
+  const board = (above: number, total: number) => ({
+    rank: above + 1,
+    total,
+    percent: total > 0 ? Math.max(0.01, Number((((above + 1) / total) * 100).toFixed(2))) : 100,
+  });
+
+  // The fourth board is everybody who played *this* world: same seed, same
+  // pace. On the daily challenge that is the whole field and it is the board
+  // the feature exists for; on a one-off seed it is a field of one and the
+  // client does not show it.
+  return json({
+    verified: true,
+    boards: {
+      legacy: board(counts.above_legacy, counts.total),
+      wealth: board(counts.above_gross, counts.total),
+      value: board(counts.above_value, counts.total),
+      sameWorld: board(counts.seed_above, counts.seed_total),
+    },
+  });
 }

@@ -1,8 +1,11 @@
 import { currentRole, type CareerState, type Club } from '@bg/engine';
+import { WORLD } from '@bg/content';
 import { useState } from 'react';
 import { useI18n } from '../lib/i18n';
+import { isDailyRun } from '../lib/daily';
+import { indexFor, nameOf } from '../lib/game';
 import { Crest } from './Crest';
-import { SettingsIcon } from './IntroIcons';
+import { DailyIcon, SettingsIcon } from './IntroIcons';
 import { SettingsSheet } from './SettingsSheet';
 import { Pill } from './ui';
 
@@ -14,10 +17,11 @@ import { Pill } from './ui';
  */
 export function PlayerHeader({
   state,
-  club,
+  club: contracted,
   onQuit,
 }: {
   state: CareerState;
+  /** The club his contract is with. */
   club: Club | null;
   onQuit?: () => void;
 }) {
@@ -26,7 +30,12 @@ export function PlayerHeader({
   const player = state.player;
   if (!player) return null;
 
-  const role = currentRole(state);
+  const role = currentRole(state, WORLD);
+  // On loan the badge and the football are the club he is playing for. The
+  // header went on showing the club that had sent him away, so the season's
+  // role stood beside the wrong manager's tactics.
+  const club = state.loan ? indexFor(state).club(state.loan.clubId) : contracted;
+  const name = nameOf(player, t);
 
   return (
     <div className="card px-3 py-2">
@@ -37,27 +46,20 @@ export function PlayerHeader({
         {club ? <Crest club={club} size={30} /> : null}
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-1.5">
-            {/* The name yields size, never letters. At a fixed 17px anything
-                past nine characters truncated against the type-position phrase
-                and the rating badge — LEWANDOWSKI read "LEWA…" on a 375px
-                screen in a 3,200-career sweep. Stepped by length so every real
-                surname prints whole; `truncate` stays as the last-resort guard
-                for the 14-character maximum the input allows. */}
-            <span
-              className="display truncate font-bold uppercase leading-none"
-              style={{
-                // Measured, not estimated: with a crest on the bar this row is
-                // 199px, and "Technical CDM" (the longest phrase) plus the
-                // shirt number leave 89px for the name. Eleven characters at
-                // 11px is 84 — LEWANDOWSKI prints whole with margin. Twelve
-                // and up is a self-typed name; 9.5px carries it to fourteen,
-                // and the truncate guard owns whatever a keyboard invents.
-                fontSize: player.lastName.length >= 12 ? 9.5 : player.lastName.length >= 10 ? 11 : 14,
-              }}
+            {/* The name yields size, never letters: a long surname used to
+                truncate against the phrase beside it. It is also the heading of
+                this screen, which had none. */}
+            <h1
+              className={`display truncate font-bold uppercase leading-none ${
+                // Measured with a crest on the bar and "Technical CDM", the
+                // longest phrase, beside it: the condensed face prints eleven
+                // letters at 15px, and fourteen, the most the field takes, at 13.
+                name.length >= 11 ? 'text-body' : 'text-lead'
+              }`}
             >
-              {player.lastName}
-            </span>
-            <span className="num shrink-0 text-[11px] text-white/35">#{player.shirtNumber}</span>
+              {name}
+            </h1>
+            <span className="num shrink-0 text-note text-white/55">#{player.shirtNumber}</span>
             {/* Player type and position, said as one thing the way a fan would
                 — "技术型中锋", "Pace Winger". The archetype (which decides how
                 his attributes grow and which systems suit him) leads; Chinese
@@ -65,7 +67,7 @@ export function PlayerHeader({
             {/* 10px, measured, not taste: with a crest on the row this phrase
                 at 11.5px left a nine-letter surname 64px of space against the
                 92px it needs. The name is the headline; the phrase is a tag. */}
-            <span className="shrink-0 text-[10px] font-semibold leading-none text-lime-400">
+            <span className="shrink-0 text-micro font-semibold leading-none text-lime-400">
               {t(`archetypes.${player.archetype}.name`)}
               {locale === 'zh' ? '' : ' '}
               {t(`positions.${player.position}`)}
@@ -76,7 +78,13 @@ export function PlayerHeader({
               that has left him. The club's name is the crest above; the club's
               league position is not shown here. A free agent has neither. */}
           {club ? (
-            <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden text-[10.5px] leading-none text-white/55">
+            <div
+              className={`display mt-1 flex min-w-0 items-center leading-none text-white/55 ${
+                // A loan adds a word to the row, so the row takes the smaller size:
+                // "Counter-attack · Important Player" and the pill fit from 360 up.
+                state.loan ? 'gap-1 text-note' : 'gap-1.5 text-body max-[359px]:gap-1 max-[359px]:text-note'
+              }`}
+            >
               {/* The one thing on this row allowed to lose characters. Everything
                   beside it is a fact you cannot half-say: a role, or whether he
                   is on loan. The row used to truncate as a whole, which sliced
@@ -85,7 +93,7 @@ export function PlayerHeader({
               <span className="min-w-0 truncate font-semibold text-white/60">{t(`managerStyles.${club.managerStyle}`)}</span>
               {role ? (
                 <>
-                  <span className="shrink-0 text-white/20">·</span>
+                  <span className="shrink-0 text-white/55">·</span>
                   <span className="shrink-0 font-semibold text-white/75">{t(`roles.${role}`)}</span>
                 </>
               ) : null}
@@ -100,17 +108,25 @@ export function PlayerHeader({
               ) : null}
             </div>
           ) : (
-            <div className="mt-1 truncate text-[10.5px] leading-none text-white/55">{t('career.freeAgent')}</div>
+            <div className="display mt-1 truncate text-body leading-none text-white/55">{t('career.freeAgent')}</div>
           )}
         </div>
         <OvrBadge value={player.overall} label={t('career.overall')} />
-        <button
-          onClick={() => setSettingsOpen(true)}
-          aria-label={t('settings.open')}
-          className="shrink-0 self-start rounded-md p-0.5 leading-none text-white/35"
-        >
-          <SettingsIcon size={14} />
-        </button>
+        <div className="flex shrink-0 flex-col items-center justify-between self-stretch">
+          <button
+            onClick={() => setSettingsOpen(true)}
+            aria-label={t('settings.open')}
+            className="hit rounded-md p-0.5 leading-none text-white/55"
+          >
+            <SettingsIcon size={14} />
+          </button>
+          {/* The daily challenge looked like any other career from here on. */}
+          {isDailyRun(state.seed, state.pace) ? (
+            <span role="img" aria-label={t('intro.daily')} title={t('intro.daily')} className="p-0.5 leading-none text-gold">
+              <DailyIcon size={14} />
+            </span>
+          ) : null}
+        </div>
       </div>
 
       {/* Row 2 — the labelled numbers that drive every decision.
@@ -120,7 +136,10 @@ export function PlayerHeader({
           not see while playing. That is different from showing a running
           leaderboard *rank*, which is deliberately kept off-screen: this is a
           stat about the player, the same kind of thing as his rating. */}
-      <div className="mt-2 grid grid-cols-5 gap-1 border-t border-white/8 pt-2">
+      {/* Columns as wide as what is in them. Five equal fifths cut "£1.02万/周"
+          to "£1.02…" on a 320px screen, and a wage without its unit is a
+          different wage, while the age beside it used a third of its fifth. */}
+      <div className="mt-2 grid grid-cols-[repeat(5,auto)] justify-between gap-1 border-t border-white/8 pt-2">
         {/* Age and value get the colour. Age is the clock the whole career is
             run against, and value is one of the three things it is scored on
             at the end — the two numbers on this row a player should feel. */}
@@ -141,8 +160,10 @@ export function PlayerHeader({
             !state.contract
               ? '—'
               : state.contract.yearsRemaining <= 0
-                ? t('career.contractFinal')
-                : t('career.contractYears', { years: state.contract.yearsRemaining })
+                ? t('career.contractEnded')
+                : state.contract.yearsRemaining === 1
+                  ? t('career.contractFinal')
+                  : t('career.contractYears', { years: state.contract.yearsRemaining })
           }
         />
       </div>
@@ -169,16 +190,18 @@ function Fact({
   suffix?: string;
 }) {
   return (
-    <div className="min-w-0 text-center">
+    // The name first and the number second, the order it is read aloud in. The
+    // eye gets them the other way up.
+    <div className="flex min-w-0 flex-col-reverse text-center">
+      <div className="mt-0.5 truncate text-micro font-semibold uppercase tracking-wide text-white/55">{label}</div>
       <div
-        className={`num truncate text-[13px] font-bold leading-none ${
+        className={`num truncate text-body font-bold leading-none ${
           tone === 'gold' ? 'text-gold' : tone === 'lime' ? 'text-lime-400' : ''
         }`}
       >
         {value}
-        {suffix ? <span className="text-[9px] font-semibold text-white/40">{suffix}</span> : null}
+        {suffix ? <span className="text-micro font-semibold text-white/55">{suffix}</span> : null}
       </div>
-      <div className="mt-0.5 truncate text-[8.5px] font-semibold uppercase tracking-wide text-white/35">{label}</div>
     </div>
   );
 }
@@ -205,8 +228,8 @@ export function OvrBadge({ value, label, size = 'md' }: { value: number; label: 
         size === 'md' ? 'h-[40px] w-[40px]' : 'h-[34px] w-[34px]'
       }`}
     >
-      <span className={`num font-bold leading-none ${size === 'md' ? 'text-[18px]' : 'text-[15px]'}`}>{value}</span>
-      <span className="mt-0.5 text-[7px] font-bold uppercase tracking-wider opacity-70">{label}</span>
+      <span className={`num font-bold leading-none ${size === 'md' ? 'text-title' : 'text-lead'}`}>{value}</span>
+      <span className="mt-0.5 text-micro font-bold uppercase tracking-wider opacity-70">{label}</span>
     </div>
   );
 }

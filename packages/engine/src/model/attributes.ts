@@ -87,10 +87,15 @@ export function mapAttributes(
 export function startingAttributes(position: Position, roll: (min: number, max: number) => number): Attributes {
   const weights = POSITION_WEIGHTS[position];
   const attributes = emptyAttributes();
+  // The rating is the weighted sum of the attributes, so a position with few
+  // important ones used to start higher than a position with many: a centre-back
+  // at 53 against a central midfielder at 50, on the same talent, and three
+  // points at sixteen are three points for a career. Every position starts from
+  // the same rating instead, and only the shape differs.
+  const own = ATTRIBUTE_KEYS.reduce((sum, key) => sum + weights[key] * weights[key], 0) * START_SLOPE;
   for (const key of ATTRIBUTE_KEYS) {
     // Relevant attributes start higher; irrelevant ones stay low but not useless.
-    const relevance = weights[key];
-    const base = START_BASE + relevance * 90;
+    const base = START_RATING - own + weights[key] * START_SLOPE;
     attributes[key] = clamp(Math.round(base + roll(-7, 7)), 8, START_CAP);
   }
   return attributes;
@@ -114,7 +119,9 @@ export function startingAttributes(position: Position, roll: (min: number, max: 
  * The spread is kept: p10 48, p90 53, so two players on one seed still feel
  * different. Change these only against a re-measured `pnpm balance`.
  */
-const START_BASE = 32;
+const START_RATING = 50.5;
+/** How much further on he is in what his position asks for. */
+const START_SLOPE = 90;
 const START_CAP = 70;
 
 /**

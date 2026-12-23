@@ -10,13 +10,20 @@
  * players will never see the new text — the version is the only thing that
  * decides whether the dot comes back.
  */
-import { KEYS } from './storage';
-export const NEWS_VERSION = '2026-09-23';
+import { FIRST_VISIT, KEYS } from './storage';
+
+export const NEWS_VERSION = '2026-12-22';
 
 const STORE = KEYS.news;
 
-/** Has this player already read the current notice? */
+/**
+ * Has this player already read the current notice?
+ *
+ * Somebody here for the first time has nothing to catch up on, and "since you
+ * were last here" was the brightest line on the first screen he ever saw.
+ */
 export function newsSeen(): boolean {
+  if (FIRST_VISIT) markNewsSeen();
   try {
     return localStorage.getItem(STORE) === NEWS_VERSION;
   } catch {

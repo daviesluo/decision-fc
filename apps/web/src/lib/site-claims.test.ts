@@ -98,6 +98,29 @@ describe('what the site says about itself', () => {
     for (const claim of claims) expect(claim, `${path} claims ${claim} countries`).toBe(countries);
   });
 
+  // "Is it luck?" is answered with a measurement, and the engine moves under it.
+  // It was two versions out of date on five pages. The balance table in
+  // docs/design.md is where it is measured, so the pages have to say the same.
+  it.each([
+    'apps/web/public/about/index.html',
+    'apps/web/scripts/pages/alternatives.en.json',
+    'apps/web/scripts/pages/alternatives.zh.json',
+    'itch/README.md',
+  ])('%s quotes the skill measurement in docs/design.md', (path) => {
+    const measured = read('docs/design.md').match(
+      /beats random play on (\d+)%\. Median achievements are (\d+) for `shrewd`, (\d+) at random and (\d+) for `unambitious`/,
+    );
+    expect(measured, 'docs/design.md no longer states the medians').not.toBeNull();
+    const [, share, shrewd, random, unambitious] = measured as unknown as string[];
+    const said = [...read(path).matchAll(/(?:career\s+score\s+of|生涯分是) (\d+)[^.。]*[.。]/g)].map((m) => m[0]);
+    expect(said.length, `${path} no longer says it`).toBeGreaterThan(0);
+    for (const claim of said) {
+      const numbers = claim.match(/\d+/g) ?? [];
+      expect([shrewd, random, unambitious, share], claim).toEqual(expect.arrayContaining(numbers));
+      expect(numbers, claim).toEqual(expect.arrayContaining([shrewd, random, share]));
+    }
+  });
+
   // The rest of the inventory line in the repository map (docs/map.md), which
   // drifts for the same reason: "138 nationalities, 17 leagues, 191 clubs, 27
   // media outlets, 68 real 2026/27 squad players". One sentence, five numbers,

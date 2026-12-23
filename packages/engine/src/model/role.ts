@@ -281,8 +281,15 @@ export function promisableRole(player: Player, club: Club, league: League, seaso
    * says every such offer reads at least Important Player. `determineRole`
    * honours the promise for the season it was signed, so the card and the
    * season agree; from the second season ability decides again, like anywhere.
+   *
+   * So it is a promise to an *arrival*, and only to one. A renewal used to print
+   * it as well: a player who had been there three years was promised Important
+   * Player on every new deal and got what his ability earned, in 36 of the 41
+   * cases found in real careers.
    */
-  if (league.market === 'spinoff' && roleRank(base) < roleRank('important')) return 'important';
+  if (league.market === 'spinoff' && seasonsAtClub === 0 && roleRank(base) < roleRank('important')) {
+    return 'important';
+  }
   return base;
 }
 
@@ -381,49 +388,6 @@ export function roleCap(player: Player, club: Club, league: League, seasonsAtClu
 }
 
 /**
- * How far off the next rung he is, at this club.
- *
- * The ladder is deterministic on purpose — "am I good enough for them?" is a
- * question the player should be able to answer by looking at the numbers rather
- * than by gambling. But until this existed the numbers were only in the source:
- * a player could see he was a squad player and had no way to know whether that
- * was two rating points away from a starting place or twenty.
- *
- * Returns null at the top of the ladder, or when service already has him above
- * what ability alone would buy.
- *
- * `shown` is the role the screen is displaying — the one he actually held last
- * season, or the one his contract promised him — and it is not always the one
- * his ability earns. A card that hands him a rung, a promise honoured for the
- * season it was signed, or a loan guarantee can all put him above it, and this
- * function measured from ability alone: the header read "Regular Starter" and
- * the line under it read "+3 OVR to be a regular starter here", which is the
- * screen telling a player he is not yet the thing it has just called him.
- * Measure from whichever is higher.
- */
-export function nextRung(
-  player: Player,
-  club: Club,
-  league: League,
-  seasonsAtClub = 0,
-  shown: SquadRole | null = null,
-): { role: SquadRole; points: number } | null {
-  const fromAbility = shiftRole(roleCeiling(player, club, league), standingBonus(seasonsAtClub));
-  const current = shown && roleRank(shown) > roleRank(fromAbility) ? shown : fromAbility;
-  if (current === 'star') return null;
-
-  const delta = standingDelta(player, club, league);
-  const bands = bandsFor(player);
-  const wanted = ROLE_ORDER[roleRank(current) + 1]!;
-  // The band the *ceiling* has to reach; service carries the rest.
-  const target = bands.find((b) => b.role === shiftRole(wanted, -standingBonus(seasonsAtClub)));
-  if (!target) return null;
-
-  const points = Math.max(1, Math.ceil(target.delta - delta));
-  return { role: wanted, points };
-}
-
-/**
  * Where a player stands in a squad — ability against the club's standard, and
  * almost nothing else.
  *
@@ -455,8 +419,17 @@ export function determineRole(player: Player, context: RoleContext): SquadRole {
 /** Appearances a role is worth across a full season, before injuries. */
 export function appearanceRange(role: SquadRole, isGoalkeeper: boolean): [number, number] {
   if (isGoalkeeper) {
-    // A goalkeeper is first choice or he is watching.
+    /*
+     * A goalkeeper is first choice or he is watching, with one arrangement in
+     * between: two keepers sharing the shirt, the cups for one and the league
+     * for the other. That is what a squad place is for a keeper, and it used to
+     * be priced as watching. A keeper sent on loan "as a squad player" played a
+     * median of seven games in the season that was meant to be the one he finally
+     * played, against twenty-seven for an outfielder on the same promise, and
+     * one rung lost on a card cost him the year.
+     */
     if (roleRank(role) >= roleRank('regular')) return [42, 50];
+    if (role === 'squad') return [19, 31];
     if (role === 'fringe') return [0, 4];
     return [2, 12];
   }
@@ -498,6 +471,9 @@ export function isRealisticTarget(
   league: League,
   tolerance = 6,
 ): boolean {
+  // A club that signs only from one country is not a suitor to anybody else,
+  // however good he is.
+  if (club.signsOnly && club.signsOnly !== player.countryId) return false;
   const bar = starterBar(club, league);
   return player.overall >= bar - tolerance - (player.age <= 20 ? 6 : 0);
 }
@@ -534,6 +510,56 @@ const OFFER_ABILITY_CEILING = 14;
 export function withinOfferReach(player: Player, club: Club, league: League): boolean {
   if (league.market !== 'core') return true;
   return player.overall - starterBar(club, league) <= OFFER_ABILITY_CEILING;
+}
+
+/**
+ * How long a role keeps him on the pitch when he appears, against a starter.
+ *
+ * Appearances count a man who came on in the seventieth minute as one, and the
+ * season's output was drawn per appearance as if he had started: a forward
+ * scored 0.42 a game as a regular and 0.36 as an impact sub. This is the share
+ * of a starter's minutes each rung is worth, and only the counting statistics
+ * read it. It says nothing about how well he played.
+ */
+const MINUTES_PER_APPEARANCE: Record<SquadRole, number> = {
+  star: 1,
+  important: 1,
+  regular: 0.97,
+  squad: 0.8,
+  impact_sub: 0.5,
+  fringe: 0.45,
+};
+
+export function minutesPerAppearance(role: SquadRole, isGoalkeeper: boolean): number {
+  // Nobody brings a goalkeeper on for the last twenty minutes.
+  return isGoalkeeper ? 1 : MINUTES_PER_APPEARANCE[role];
+}
+
+/**
+ * Positions behind his own, for the coach who wants an ageing player to do less
+ * running. Never sideways and never further forward.
+ */
+export function deeperPositions(position: Position): Position[] {
+  switch (position) {
+    case 'ST':
+    case 'LW':
+    case 'RW':
+      return ['CAM'];
+    case 'LM':
+    case 'RM':
+      return ['CM'];
+    case 'CAM':
+      return ['CM', 'CDM'];
+    case 'CM':
+      return ['CDM'];
+    case 'CDM':
+    case 'LB':
+    case 'RB':
+      return ['CB'];
+    case 'CB':
+    case 'GK':
+      return [];
+  }
 }
 
 /** Positional versatility, used when an event asks the player to switch roles. */

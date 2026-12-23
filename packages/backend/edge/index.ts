@@ -1,7 +1,8 @@
 /**
  * career-submit — leaderboard submission with server-side replay verification.
  *
- * POST { seed, pace, identity, decisions, claimed: { legacy, gross, fees } }
+ * POST { seed, pace, identity: { countryId, position, archetype }, decisions,
+ *        claimed: { legacy, gross, fees, peakValue } }
  *
  * The submitted career is replayed through the exact same simulation engine the
  * client runs. If the claimed scores do not reproduce, the submission is

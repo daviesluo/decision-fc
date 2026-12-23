@@ -43,8 +43,8 @@
  * knows nothing about it, and turning that into "the deploy failed" is a false
  * alarm — which is worse than no alarm, because it is the thing that teaches
  * somebody to ignore a red X. So the callers treat 2 as a warning and 1 as a
- * failure. If this is still warning in a month, the honest fix is a Cloudflare
- * rule that lets the checker through, not a quieter check.
+ * failure, and ask the worker's own workers.dev address first, which that
+ * protection does not cover: that answer is the one that decides the build.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -79,7 +79,7 @@ const local = shellOf(readFileSync(distIndex, 'utf8'));
 if (!local.js || !local.css) {
   console.error('\n  ✗ verify-live: the local build has no hashed entry bundle or stylesheet.');
   console.error(`    js: ${local.js ?? '(none)'}   css: ${local.css ?? '(none)'}`);
-  console.error('    The build output changed shape; fix the patterns in tools/verify-live.mjs.\n');
+  console.error('    The build output changed shape; fix the patterns in tools/verify-live.ts.\n');
   process.exit(1);
 }
 
@@ -140,7 +140,16 @@ async function main(): Promise<void> {
   }
 
   // And the engine fingerprint inside the bundle the site actually serves.
-  const bundle = await fetch(`${SITE}/${live.js}`).then((r) => (r.ok ? r.text() : ''));
+  // An edge can serve the new document a few seconds before the file it names,
+  // so this one is given a minute even when nothing else is being waited for.
+  const read = () => fetch(`${SITE}/${local.js}`).then((r) => (r.ok ? r.text() : ''), () => '');
+  const patience = Math.max(deadline, Date.now() + 60_000);
+  let bundle = await read();
+  while (!bundle && Date.now() < patience) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    process.stdout.write('.');
+    bundle = await read();
+  }
   const current = engineBuildId();
   if (!bundle) {
     console.error(`\n  ✗ ${SITE} serves a document naming ${live.js}, and will not serve that file.`);
@@ -153,6 +162,24 @@ async function main(): Promise<void> {
     console.error(`    this commit: ${current}`);
     console.error('    That should be impossible — the same bundle cannot hold two engines.');
     console.error('    Suspect a CDN serving a stale file under a current name.\n');
+    process.exit(1);
+  }
+
+  // A script that does not exist has to say so. The site once answered every
+  // unknown address with the game and a 200, and under /assets/ a browser was
+  // told to keep that page of HTML for a year.
+  const absent = await fetch(`${SITE}/assets/no-such-file-${Date.now()}.js`);
+  if (absent.status !== 404) {
+    console.error(`\n  ✗ ${SITE} answers ${absent.status} for a script that does not exist; it should be 404.`);
+    console.error('    Check `not_found_handling` in wrangler.jsonc.\n');
+    process.exit(1);
+  }
+  // And nobody may be told to keep that answer: the file can be there a second
+  // later, and a browser that kept the 404 does not start the game again.
+  const kept = Number(/max-age=(\d+)/.exec(absent.headers.get('cache-control') ?? '')?.[1] ?? 0);
+  if (kept > 60) {
+    console.error(`\n  ✗ ${SITE} tells a browser to keep a missing script for ${kept} seconds.`);
+    console.error('    A rule in apps/web/public/_headers covers 404s too. Take it off /assets/*.\n');
     process.exit(1);
   }
 

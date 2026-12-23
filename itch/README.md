@@ -11,11 +11,14 @@ that goes to decisionfc.com, and why.
 | `decision-fc-itch.zip` | The playable build. `index.html` is at the root of the archive, which is where itch looks for it. |
 | `cover.png` | 1260×1000, i.e. itch's 630×500 cover at 2×. This is the image every browse list and tag page shows. Drawn around `cover-shot.png`, a career of its own — a different player from every screenshot. |
 | `cover-shot.png` | The summary screen inside the cover. Not for upload; kept so the cover can be redrawn. |
-| `screenshots/*.png` | Phone screenshots, 1206×2622: an iPhone 17 Pro's whole screen at its real pixel ratio, emulated in Chromium as an installed home-screen app with the safe areas iOS 26 reports (62pt Dynamic Island, 34pt home indicator) rather than faked in CSS. Each language is the best of up to eight real careers — peak ability, trophies and awards decide which one is photographed; nothing on screen is edited. `zh-` prefixed ones are the same screens in Chinese. Regenerated 2026-09-23. |
+| `screenshots/*.png` | Phone screenshots, 1206×2622: an iPhone 17 Pro's whole screen at its real pixel ratio, emulated in Chromium as an installed home-screen app with the safe areas iOS 26 reports (62pt Dynamic Island, 34pt home indicator) rather than faked in CSS. Each language is the best of up to eight real careers — peak ability, trophies and awards decide which one is photographed; nothing on screen is edited. The rankings on a summary are the game's own estimate for that score, marked "Est.", because these careers are never sent to the boards. `zh-` prefixed ones are the same screens in Chinese. Regenerated 2026-12-22. |
 
 Suggested gallery order: `6-career`, `7-summary`, `4-offer`, `5-odds`,
 `1-start`, then `zh-6-career` to show it is bilingual. Six is plenty; itch
 shows the first few and hides the rest behind a scroll.
+
+**Shrink them to 994×2160 first.** itch refuses a picture larger than 3840×2160,
+and these are 2622 tall (found 2026-12-23).
 
 ---
 
@@ -36,7 +39,11 @@ shows the first few and hides the rest behind a scroll.
 | **Embed options** | Manual size, **420 × 780**. Tick *Mobile friendly* and *Fullscreen button*. |
 | **Genre** | Simulation |
 | **Tags** | `football` `soccer` `sports` `career` `simulation` `text-based` `singleplayer` `mobile` |
-| **Links** | `https://decisionfc.com` |
+| **External links** (Metadata) | `https://decisionfc.com` |
+| **Theme** (Edit theme) | Background `#070a09`, content background `#0d1512`, text `#f4f7f2`, links `#9bee16`; screenshots shown on the page |
+| **Languages** (Metadata) | English, Chinese (Simplified) |
+| **Average session** (Metadata) | A few minutes |
+| **Inputs** (Metadata) | Mouse, Touchscreen |
 | **Community** | Comments on |
 | **Visibility** | Draft first. Play it through once in the embed, then Public. |
 
@@ -52,7 +59,8 @@ space.
 
 ## Page description
 
-Paste this into the description box. The first sentence carries the name and the
+English first and Chinese under it, the order the game itself uses: it opens in
+English and the player switches. Paste this into the description box. The first sentence carries the name and the
 URL on purpose — an itch page that names the game and links its home is how
 "Decision FC" starts being a proper noun to a search engine rather than two
 ordinary words.
@@ -72,19 +80,36 @@ ordinary words.
 >   money actually belongs.
 > - **Your place in the side is earned.** Six squad roles, from fringe player to
 >   the team being built around you, decided by ability against that club's
->   standard rather than by a dice roll — and the game shows you how far off the
->   next rung you are.
+>   standard rather than by a dice roll. Every offer names the role it promises.
 > - **Not a luck game, and that is measured.** Playing well returns a median
->   career score of 1991 against 1585 for playing at random, and wins on 70% of
->   identical starting positions.
-> - **Free, no account, nothing to install.** Works on a phone or a computer.
-> - **English and 简体中文** — the Chinese version is a rewrite, not a
->   translation.
+>   career score of 1767 against 1537 for playing at random, and beats it on 60%
+>   of identical starting positions.
+> - **Free, no account, nothing to install, and no ads on this page.** Works on a
+>   phone or a computer.
+> - **English and 简体中文.** It opens in English; tap 中文 on the start screen to
+>   switch. The Chinese version is a rewrite, not a translation.
 >
-> Three world leaderboards — achievements, career earnings and highest transfer
-> value — and a daily challenge that gives everybody the same football world for
-> a day. Both live at **[decisionfc.com](https://decisionfc.com/)**, which is
-> also where the newest build always is.
+> Three world leaderboards (achievements, career earnings and highest transfer
+> value) and a daily challenge: the same football world for everybody that day, and
+> only your first finish is ranked. Careers played here count on the same boards as
+> those at **[decisionfc.com](https://decisionfc.com/)**, which always has the newest
+> build.
+>
+> **中文介绍**
+>
+> **游戏默认英文，点开始页的“中文”就能切换。**
+>
+> Decision FC（足球生涯）是一款完全用选择来玩的足球生涯模拟游戏：你是球员，不是主教练。
+>
+> 十六岁起步，进青训，租借出去，再踢进主力。每个赛季都要做决定：去成就你的球队，还是去给钱多的球队；代表哪个国家；签哪份合同；哪一年挂靴。二十个赛季大约 4、6 或 11 分钟，节奏自己选。
+>
+> - 191 家真实俱乐部，来自 12 个国家
+> - 要赌一把的卡，成败概率都写在卡上
+> - 三个世界排行榜，加上每日挑战：当天所有人面对同一个足球世界，只有第一次踢完的成绩算排名
+> - 免费，不用注册，不用下载，这里没有广告，手机和电脑都能玩
+>
+> *An independent project, not affiliated with, endorsed by or licensed by any club,
+> league or competition. 独立项目，与任何俱乐部、联赛或赛事均无隶属、背书或授权关系。*
 
 ---
 

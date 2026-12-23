@@ -1,19 +1,11 @@
 # decisionfc.com
 #
-# This has to exist as a real file. The worker serves index.html for any path it
-# does not recognise (`not_found_handling: single-page-application`), so before
-# this existed /robots.txt answered 200 with the app's HTML — which is not a
-# robots file, and is the kind of thing that makes a crawler treat a new domain
-# as broken rather than as permissive.
+# Everything on the site may be read. The scripts, styles, fonts and artwork are
+# deliberately not disallowed: a search engine that renders a page needs all four
+# to see what a player sees.
 
 User-agent: *
 Allow: /
-
-# Build output and app plumbing. None of it is a page.
-Disallow: /assets/
-Disallow: /crests/
-Disallow: /trophies/
-Disallow: /fonts/
 
 # ---------------------------------------------------------------------------
 # Chinese search engines

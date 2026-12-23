@@ -2,8 +2,12 @@
 
 The model is rewarded video on **play again**, and nothing else is gated. The
 policy — the free first replay, the 5/10/15/20/30 ladder, the daily reset, the
-skip at halfway, the reward that is never withheld — lives in
-`apps/web/src/lib/ads.ts` and is the same on every platform.
+reward that is never withheld — lives in `apps/web/src/lib/ads.ts` and is the
+same on every platform. Where a platform has no network there is no ad and no
+wait: the replay starts at once.
+
+The ladder's numbers are what the game asks for. A network that chooses its own
+video, which Google's does, sets the length and draws its own close button.
 
 What changes per platform is only **who supplies the video**. That is the
 `AdProvider` interface, and adding a platform is one implementation of it, not a
@@ -12,7 +16,8 @@ change to the game.
 ```ts
 export interface AdProvider {
   readonly id: string;
-  show(plan: AdPlan): Promise<void>;
+  /** `onStart` is called when a video is about to cover the screen. */
+  show(plan: AdPlan, onStart: () => void): Promise<void>;
 }
 ```
 
@@ -36,22 +41,30 @@ Implemented in `apps/web/src/lib/ad-adsense.ts`. To switch it on:
    traffic — a domain with a placeholder on it is rejected. The game being live
    and playable is what satisfies this, so ship first, apply second.
 3. **Apply for H5 Games Ads** (AdSense → Ads → Overview → H5 Games). This is a
-   *separate opt-in* from ordinary AdSense and it is the part that unlocks
-   `adBreak`. Without it the tag loads and no rewarded slot ever fills.
+   *separate opt-in* from ordinary AdSense and it is the part that lets a
+   rewarded slot fill. Without it the tag loads and every request for one comes
+   back empty.
 
 **There used to be a fourth step, and deleting it is the point.** The publisher
 id came from `VITE_ADSENSE_CLIENT`, set "in the build environment". No workflow
-ever set it. So `hasAdNetwork()` was false in every build that has ever shipped,
-`window.adBreak` was never defined, the house creative played every single time,
-and the game earned nothing for the first six weeks it was live — while this
-document said the setup was complete but for an approval. The fallback is silent
-by design, which is why nobody noticed.
+ever set it. So `hasAdNetwork()` was false in every build that shipped, the
+stand-in played every single time, and the game earned nothing for the first six
+weeks it was live — while this document said the setup was complete but for an
+approval. The fallback is silent by design, which is why nobody noticed.
+
+**It then went on earning nothing for a second reason**, found in December 2026.
+Google's tag does not define `adBreak`. The page has to, as a two-line function
+over the tag's own queue, and `index.html` never did, so the game asked whether
+`adBreak` existed, heard no and played its stand-in, with the tag loaded and the
+publisher id right. It is defined there now, and `verify-ui.mjs` plays a replay
+on the live address against a stand-in for Google's script and fails if nothing
+is asked for.
 
 The id is now a constant in `ad-adsense.ts`. It is not a secret: it is in
 `index.html`, in `/ads.txt`, and in the tag every visitor downloads. What
 decides whether the ad script loads is the **hostname** — only
 `decisionfc.com`, never localhost, never a branch preview, never the itch.io
-iframe — so off-domain the house creative plays and nothing is fetched from a
+iframe — so off-domain a replay simply starts and nothing is fetched from a
 host outside the account. The environment variable is still read first, for the
 day a second publisher id needs one.
 

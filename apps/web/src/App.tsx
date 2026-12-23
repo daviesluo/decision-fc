@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useGame } from './lib/game';
+import { hasName, useGame } from './lib/game';
+import { markDailyDone } from './lib/daily';
 import { I18nProvider } from './lib/i18n';
 import { SettingsProvider } from './lib/settings';
-import { planFor, recordReplay, replaysToday, type AdPlan } from './lib/ads';
+import { getAdProvider, planFor, recordReplay, replaysToday, type AdPlan } from './lib/ads';
 import { track } from './lib/telemetry';
 import { KEYS } from './lib/storage';
 import { AdOverlay } from './components/AdOverlay';
@@ -18,8 +19,18 @@ import { SummaryScreen } from './screens/Summary';
  * break both the fiction and the leaderboard.
  */
 function Game() {
-  const { state, rankable, start, chooseIdentity, decide, reset, club } = useGame();
+  const { state, rankable, turn, start, chooseIdentity, decide, settle, reset, club } = useGame();
   const [ad, setAd] = useState<AdPlan | null>(null);
+  /**
+   * The career whose last card has just been played, until he moves on.
+   *
+   * The final decision has a result like every other, and one career in seven
+   * wins something in its last season. Going straight to the summary threw both
+   * away. A career that was already over when the page loaded goes straight
+   * there: he has seen it. So does one he chose to end, which plays no season
+   * and has nothing to report.
+   */
+  const [closing, setClosing] = useState<string | null>(null);
 
   /**
    * The playtest harness's window into the game, opt-in via localStorage.
@@ -87,13 +98,25 @@ function Game() {
   }, [state]);
 
   /**
+   * The daily challenge is done when its career is over, not when it is opened.
+   * Opening it was enough to grey it out, so a career abandoned in its second
+   * season said "played today" and nobody came back to it.
+   *
+   * The first finish is the one the rankings take, so a career they cannot take,
+   * because the game was updated under it, does not use the day up either.
+   */
+  const over = state?.phase === 'summary' && rankable ? state : null;
+  useEffect(() => {
+    if (over) markDailyDone(over);
+  }, [over]);
+
+  /**
    * Who the last career was, carried into the next one.
    *
    * A replay used to land on the pace picker and then on a blank identity
    * screen, so somebody playing five careers in a row typed the same name and
-   * hunted for the same flag five times. The one thing a player actually wants
-   * to change between runs is what kind of footballer he is — so everything
-   * else comes back filled in, and all of it is still editable.
+   * hunted for the same flag five times. Everything comes back filled in, the
+   * player type with it, and all of it is still editable.
    */
   const [carried, setCarried] = useState<CarriedIdentity | null>(null);
 
@@ -107,11 +130,12 @@ function Game() {
     const player = state?.player;
     if (player) {
       setCarried({
-        lastName: player.lastName,
+        lastName: hasName(player) ? player.lastName : '',
         shirtNumber: player.shirtNumber,
         foot: player.foot,
         countryId: player.countryId,
         position: player.position,
+        archetype: player.archetype,
       });
     }
     // Straight to the identity screen at the pace just played, rather than
@@ -123,8 +147,9 @@ function Game() {
     track('replay');
     const plan = planFor(replaysToday());
     recordReplay();
-    // A free replay has no plan and no overlay; it just starts.
-    if (!plan) {
+    // A free replay has no plan, and where there is no ad network there is
+    // nothing to show. Either way it just starts.
+    if (!plan || !getAdProvider()) {
       again();
       return;
     }
@@ -145,10 +170,25 @@ function Game() {
   if (state.phase === 'identity') {
     return <IdentityScreen initial={carried} onConfirm={chooseIdentity} onBack={reset} />;
   }
-  if (state.phase === 'summary') {
-    return <SummaryScreen state={state} rankable={rankable} onReplay={replay} />;
+  if (state.phase === 'summary' && (closing !== state.seed || !state.lastResult)) {
+    return <SummaryScreen state={state} rankable={rankable} onReplay={replay} onHome={reset} />;
   }
-  return <CareerScreen state={state} club={club} onDecide={decide} onQuit={reset} />;
+  return (
+    <CareerScreen
+      // A fresh screen per career, so nothing of the last one is left on it, and
+      // another when a second tab has moved this one on.
+      key={`${state.seed}:${turn}`}
+      state={state}
+      club={club}
+      onDecide={(optionId) => {
+        setClosing(state.seed);
+        decide(optionId);
+      }}
+      onSettled={settle}
+      onFinished={() => setClosing(null)}
+      onQuit={reset}
+    />
+  );
 }
 
 

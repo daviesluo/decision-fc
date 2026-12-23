@@ -10,13 +10,13 @@ import {
 import { WORLD } from '@bg/content';
 import { useI18n } from '../lib/i18n';
 import { useSettings } from '../lib/settings';
-import { localizeParams } from '../lib/game';
+import { canSave, localizeParams, seasonNote } from '../lib/game';
 import { DecisionPanel, type RevealState } from '../components/DecisionPanel';
 import { PlayerHeader } from '../components/PlayerHeader';
 import { CareerList } from '../components/CareerList';
 import { HonoursShelf } from '../components/HonoursShelf';
 import { CelebrationOverlay, RelegationOverlay } from '../components/CelebrationOverlay';
-import { Screen } from '../components/ui';
+import { Button, Screen } from '../components/ui';
 
 /**
  * The main loop, laid out as three fixed bands that always fit one screen:
@@ -48,22 +48,42 @@ const SETTLE_MS = 800;
 const SEASON_MS = 1400;
 const ROULETTE_MS = 1000;
 const LOCK_MS = 2300;
+/**
+ * How long a new card takes no answer, in ms.
+ *
+ * Its options arrive under the finger that has just answered the last one, and
+ * they used to be live from the first frame, still invisible: a second tap sold
+ * a player to a club he had never been shown. The last of them is fully drawn
+ * at 460. A celebration closing over the card starts the same wait again, since
+ * the tap that closes it lands on whatever is underneath.
+ */
+const READY_MS = 480;
+/** The one answer that ends the career, so it is the one asked twice. */
+const ENDS_IT = 'retire:now';
 export function CareerScreen({
   state,
   club,
   onDecide,
+  onSettled,
+  onFinished,
   onQuit,
 }: {
   state: CareerState;
   club: Club | null;
   onDecide: (optionId: string) => void;
+  /** The career as it will stand once the reveal is over, to be saved now. */
+  onSettled: (next: CareerState) => void;
+  /** On to the summary, from the last card's result. */
+  onFinished: () => void;
   onQuit: () => void;
 }) {
-  const { t, clubName } = useI18n();
+  const { t, clubName, countryInline } = useI18n();
   const { reducedMotion } = useSettings();
   const [reveal, setReveal] = useState<RevealState | null>(null);
   const timers = useRef<number[]>([]);
+  const [saving] = useState(canSave);
   const result = state.lastResult;
+  const note = seasonNote(state);
 
   useEffect(
     () => () => {
@@ -72,12 +92,23 @@ export function CareerScreen({
     [],
   );
 
+  /** The decision whose options may be answered, by its number in the career. */
+  const [ready, setReady] = useState<number | null>(null);
+  const [armedAt, setArmedAt] = useState<number | null>(null);
+  const turn = state.history.length;
+  const answerable = ready === turn;
+  const armed = armedAt === turn;
+
   const handleChoose = useCallback(
     (optionId: string) => {
-      if (reveal) return;
+      if (reveal || !answerable) return;
       const pending = state.pending;
       const option = pending?.options.find((o) => o.id === optionId);
       if (!pending || !option) return;
+      if (optionId === ENDS_IT && !armed) {
+        setArmedAt(turn);
+        return;
+      }
 
       if (reducedMotion) {
         onDecide(optionId);
@@ -94,6 +125,7 @@ export function CareerScreen({
       // rather than only for gambles, because the length of the beat depends on
       // whether a season was played, and only the next state knows that.
       const next = engineDecide(state, optionId, WORLD);
+      onSettled(next);
       const playedASeason = next.seasons.length > state.seasons.length;
 
       // Only a genuine gamble — two visible probabilities — earns the roulette.
@@ -109,7 +141,7 @@ export function CareerScreen({
       timers.current.push(window.setTimeout(() => setReveal((r) => (r ? { ...r, phase: 'lock' } : r)), ROULETTE_MS));
       timers.current.push(window.setTimeout(commit, LOCK_MS));
     },
-    [reveal, state, reducedMotion, onDecide],
+    [reveal, answerable, armed, turn, state, reducedMotion, onDecide, onSettled],
   );
 
   // Celebrate silverware the moment its season lands. The club it was won at
@@ -118,6 +150,7 @@ export function CareerScreen({
     trophies: TrophyId[];
     awards: AwardId[];
     clubId: string | null;
+    leagueId: string | null;
   } | null>(null);
   /**
    * Going down gets its own moment, and it queues *behind* any silverware from
@@ -125,6 +158,13 @@ export function CareerScreen({
    * did it) should show both, in that order, rather than one silently winning.
    */
   const [relegation, setRelegation] = useState<{ clubId: string | null } | null>(null);
+  const covered = celebrate !== null || relegation !== null;
+  useEffect(() => {
+    if (covered) return;
+    const id = window.setTimeout(() => setReady(turn), READY_MS);
+    return () => window.clearTimeout(id);
+  }, [turn, covered]);
+
   const seasonCount = state.seasons.length;
   const prevCount = useRef(seasonCount);
   useEffect(() => {
@@ -138,11 +178,8 @@ export function CareerScreen({
       // overlay behaves — no particles, no timer, tap to dismiss — inside the
       // component; it is not a reason to delete the moment a career turned on.
       if (won.length > 0 || awards.length > 0) {
-        setCelebrate({
-          trophies: won,
-          awards,
-          clubId: fresh.find((s) => s.trophies.length > 0 || s.awards.length > 0)?.clubId ?? null,
-        });
+        const where = fresh.find((s) => s.trophies.length > 0 || s.awards.length > 0);
+        setCelebrate({ trophies: won, awards, clubId: where?.clubId ?? null, leagueId: where?.leagueId ?? null });
       }
       const dropped = fresh.find((s) => s.relegated);
       if (dropped) setRelegation({ clubId: dropped.clubId });
@@ -167,11 +204,14 @@ export function CareerScreen({
    */
   useEffect(() => {
     const pending = state.pending;
-    if (!pending || reveal) return;
-    const options = pending.options.slice(0, CARD_SLOTS);
+    if (reveal) return;
+    const options = pending?.options.slice(0, CARD_SLOTS) ?? [];
     const overlay = celebrate !== null || relegation !== null;
 
     const onKey = (event: KeyboardEvent) => {
+      // A key held down repeats thirty times a second. With reduced motion on
+      // there is no reveal to stop it, and one long press played a career.
+      if (event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return;
@@ -211,6 +251,7 @@ export function CareerScreen({
   return (
     <>
       <Screen
+        whole
         top={<PlayerHeader state={state} club={club} onQuit={onQuit} />}
         middle={
           /* Pinned to the top of the middle: the result line and the season
@@ -218,37 +259,61 @@ export function CareerScreen({
              down as the decision and the table below them change height, which
              is what a player asked for. The career table takes the space that
              is left and scrolls inside itself, so nothing is clipped. */
-          <div className="flex h-full flex-col justify-start gap-1.5 overflow-hidden">
-            {/* The shelf only exists where there is room for it: on a wide
-                window the career table has moved to its own column, and the
-                space it left is what the player has actually won. */}
-            <div className="mb-auto hidden shrink-0 pt-1 wide:block">
-              <HonoursShelf state={state} />
+          <div className="flex h-full flex-col justify-start gap-1.5 overflow-hidden short:h-auto">
+            {saving ? null : (
+              <p className="shrink-0 rounded-lg border-l-2 border-l-gold bg-gold/[0.07] py-1 pl-2.5 text-note leading-snug text-gold">
+                {t('career.notSaved')}
+              </p>
+            )}
+            <div role="status" className="shrink-0 space-y-1">
+              {result ? (
+                <div
+                  /* Named so a playtest can read what the game just said. The
+                     result line is the game's prose, and prose is the one thing
+                     a property check cannot judge — it has to be captured and
+                     read. See `tools/playtest.mjs`. */
+                  data-result
+                  className={`animate-rise shrink-0 rounded-lg border-l-2 px-2.5 py-1 text-note leading-snug ${
+                    result.tone === 'positive'
+                      ? 'border-l-gain bg-gain/[0.07] text-gain'
+                      : result.tone === 'negative'
+                        ? 'border-l-loss bg-loss/[0.07] text-loss'
+                        : 'border-l-white/25 bg-white/[0.04] text-white/70'
+                  }`}
+                >
+                  {t(result.key, {
+                    ...(club ? { club: clubName(club) } : {}),
+                    ...localizeParams(result.params, clubName, t, {
+                      clubId: club?.id ?? null,
+                      countryId: state.player?.countryId ?? null,
+                    }),
+                  })}
+                </div>
+              ) : null}
+              {/* What the season did, when it did something. The line above is
+                  written before a ball is kicked, so a card could say he was
+                  the fittest man at the club over a year lost to a broken leg,
+                  and the leg was a red cross in the table. */}
+              {note ? (
+                <div
+                  data-season-note
+                  className={`animate-rise rounded-lg px-2.5 text-note leading-snug ${
+                    note.tone === 'negative' ? 'text-loss' : 'text-gain'
+                  }`}
+                >
+                  {t(`career.note.${note.key}`, {
+                    age: note.age,
+                    club: clubName(note.club),
+                    country: state.player ? countryInline(state.player.countryId) : '',
+                    injury: note.injuryId ? t(`injuries.${note.injuryId}`) : '',
+                    weeks: note.weeks,
+                    from: note.from,
+                    to: note.to,
+                    games: note.games,
+                  })}
+                </div>
+              ) : null}
             </div>
-            {result ? (
-              <div
-                /* Named so a playtest can read what the game just said. The
-                   result line is the game's prose, and prose is the one thing
-                   a property check cannot judge — it has to be captured and
-                   read. See `tools/playtest.mjs`. */
-                data-result
-                className={`animate-rise shrink-0 rounded-lg border-l-2 py-1 pl-2.5 text-[12px] leading-snug ${
-                  result.tone === 'positive'
-                    ? 'border-l-gain bg-gain/[0.07] text-gain'
-                    : result.tone === 'negative'
-                      ? 'border-l-loss bg-loss/[0.07] text-loss'
-                      : 'border-l-white/25 bg-white/[0.04] text-white/70'
-                }`}
-              >
-                {t(result.key, {
-                  ...(club ? { club: clubName(club) } : {}),
-                  ...localizeParams(result.params, clubName, t, {
-                    clubId: club?.id ?? null,
-                    countryId: state.player?.countryId ?? null,
-                  }),
-                })}
-              </div>
-            ) : null}
 
             {/* The per-season detail block used to sit here, above the table.
                 It repeated what the table's newest row already says, and a
@@ -258,18 +323,23 @@ export function CareerScreen({
             {/* On a wide window this same table stands in the right-hand
                 column instead — see the `side` slot below. One instance, moved
                 by CSS, so the two can never disagree. */}
-            <div className="min-h-0 flex-1 overflow-hidden wide:hidden">
+            <div className="career-slot min-h-0 flex-1 overflow-hidden wide:hidden short:h-[104px] short:flex-none">
               <CareerList state={state} />
             </div>
           </div>
         }
         side={
           <>
-            <div className="mb-2 shrink-0 text-[11px] tracking-[0.14em] text-white/40 uppercase">
+            <div className="mb-2 shrink-0 text-note tracking-[0.14em] text-white/55 uppercase">
               {t('career.record')}
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               <CareerList state={state} />
+            </div>
+            {/* The shelf only exists where there is room for it, under the
+                seasons that filled it. */}
+            <div className="shrink-0 pt-3 short:hidden">
+              <HonoursShelf state={state} />
             </div>
           </>
         }
@@ -282,8 +352,24 @@ export function CareerScreen({
               countryId={state.player?.countryId ?? null}
               onChoose={handleChoose}
               reveal={reveal}
+              ready={answerable}
+              armedId={armed ? ENDS_IT : null}
             />
-          ) : null
+          ) : (
+            <div className="space-y-2.5">
+              {/* Why it is over. Most careers end without the player asking for
+                  it, and the next thing on screen was a button. */}
+              {state.retirement ? (
+                <p data-retired className="text-center text-body leading-snug text-white/80">
+                  {t(state.retirement.reasonKey)}
+                </p>
+              ) : null}
+              {/* Under the same finger as the last answer, so it waits too. */}
+              <Button onClick={onFinished} disabled={!answerable} className="disabled:!opacity-100">
+                <span data-finish>{t('career.finish')}</span>
+              </Button>
+            </div>
+          )
         }
       />
 
@@ -296,6 +382,7 @@ export function CareerScreen({
           trophies={celebrate.trophies}
           awards={celebrate.awards}
           clubId={celebrate.clubId}
+          leagueId={celebrate.leagueId}
           countryId={state.player?.countryId ?? null}
           onDone={() => setCelebrate(null)}
         />

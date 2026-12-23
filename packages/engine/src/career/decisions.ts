@@ -205,7 +205,7 @@ function buildOffer(
     wage,
     years,
     fee,
-    signingBonus: signingBonus(wage, fee, free),
+    signingBonus: signingBonus(wage, fee, free, years),
     releaseClause,
     promisedRole: role,
   };
@@ -501,7 +501,12 @@ export function buildAcademyDecision(rng: Rng, world: World, player: Player): De
   const leagueById = new Map(world.leagues.map((l) => [l.id, l]));
   const pool = world.clubs.filter((club) => {
     const league = leagueById.get(club.leagueId);
-    return league !== undefined && league.market === 'core' && club.reputation <= 68;
+    return (
+      league !== undefined &&
+      league.market === 'core' &&
+      club.reputation <= 68 &&
+      (club.signsOnly === undefined || club.signsOnly === player.countryId)
+    );
   });
 
   const home = pool.filter((club) => leagueById.get(club.leagueId)!.countryId === player.countryId);
@@ -554,6 +559,14 @@ export interface TransferDecisionInput {
    * "stay", and a player three years into a five-year deal is forced out.
    */
   canStayOnCurrentDeal?: boolean;
+  /**
+   * The rung next season gives him if he signs nothing.
+   *
+   * Every club on the card says the role it is offering, and the two ways of
+   * staying without new terms said nothing: a regular who ran his deal down
+   * found out in the table that the ladder had made him an impact sub.
+   */
+  roleIfHeStays?: SquadRole;
   /** Offer a walk-away option alongside the contracts; set for veterans. */
   allowRetire?: boolean;
 }
@@ -967,6 +980,7 @@ export function buildTransferDecision(input: TransferDecisionInput): Decision {
             labelKey: 'decisions.transfer.stay_on_deal',
             params: { club: currentClub.id },
             clubId: currentClub.id,
+            promisedRole: input.roleIfHeStays,
             outcomes: [{ labelKey: 'decisions.transfer.stay_on_deal_hint', tone: 'neutral' }],
           },
     );
@@ -980,6 +994,7 @@ export function buildTransferDecision(input: TransferDecisionInput): Decision {
       labelKey: 'decisions.transfer.run_down',
       params: { club: currentClub.id },
       clubId: currentClub.id,
+      promisedRole: input.roleIfHeStays,
       outcomes: [
         { labelKey: 'decisions.transfer.run_down_hint', tone: 'neutral' },
       ],
@@ -1051,7 +1066,7 @@ export function buildSpendingDecision(
   cash: number,
   /** What he is on now, so the card can say what this costs in money. */
   annualWage = 0,
-  investments: Investments = { trainingStaff: 0, lifestyle: 0, ventures: 0 },
+  investments: Investments = { trainingStaff: 0, lifestyle: 0 },
 ): Decision {
   const flavour = pick(rng, ['a', 'b']) ?? 'a';
   /*
@@ -1068,7 +1083,9 @@ export function buildSpendingDecision(
     options: [
       {
         id: 'spend:training',
-        labelKey: 'decisions.spending.training',
+        // The card can come round again, and then it is more of the same rather
+        // than a first hire.
+        labelKey: investments.trainingStaff > 0 ? 'decisions.spending.training_more' : 'decisions.spending.training',
         outcomes: [
           { labelKey: 'decisions.spending.training_up', tone: 'positive' },
           {
@@ -1080,7 +1097,7 @@ export function buildSpendingDecision(
       },
       {
         id: 'spend:lifestyle',
-        labelKey: 'decisions.spending.lifestyle',
+        labelKey: investments.lifestyle > 0 ? 'decisions.spending.lifestyle_more' : 'decisions.spending.lifestyle',
         outcomes: [
           { labelKey: 'decisions.spending.lifestyle_up', tone: 'positive' },
           { labelKey: 'decisions.spending.lifestyle_down', tone: 'negative' },
@@ -1117,17 +1134,16 @@ export function buildRenewalOffer(
   // rather than the choice you make when nothing better arrives.
   const loyalty = 1.08 + Math.min(0.22, seasonsAtClub * 0.045);
   const wage = Math.round(wageOffer(rng, player, club, league, role) * loyalty);
+  // Was two-to-four for a twenty-year-old while a *new* club would offer
+  // three-to-five, so renewing was quietly the worse deal on length as well as
+  // being the safe option. A club keeping a player it rates does not offer him
+  // less security than a stranger would.
+  const years = contractYearsFor(rng, player.age);
   return {
     wage,
-    // A veteran who is still wanted is not automatically on a rolling
-    // one-year deal — clubs hedge with age, they do not all hedge the same.
-    // Was two-to-four for a twenty-year-old while a *new* club would offer
-    // three-to-five, so renewing was quietly the worse deal on length as well as
-    // being the safe option. A club keeping a player it rates does not offer him
-    // less security than a stranger would.
-    years: contractYearsFor(rng, player.age),
+    years,
     fee: 0,
-    signingBonus: signingBonus(wage, 0, false),
+    signingBonus: signingBonus(wage, 0, false, years),
     releaseClause: null,
     promisedRole: role,
   };

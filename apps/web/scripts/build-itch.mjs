@@ -80,18 +80,26 @@ html = must(html, /\n\s*<!--\s*\n\s*Google AdSense[\s\S]*?<\/script>\n/, '\n', '
 html = must(html, /\n\s*<link rel="manifest"[^>]*>\n/, '\n', 'the manifest link');
 // The icon and stylesheet hrefs need no help: Vite rewrites the attributes it
 // can resolve in index.html against `base`, which is what `base: './'` is for.
-// What it does not touch is a URL it never parsed — the two links inside the
-// boot markup below, and every path the app builds at runtime.
-html = must(html, 'href="/football-career-games/"', 'href="https://decisionfc.com/football-career-games/"', 'the comparison link');
-html = must(html, 'href="/privacy/"', 'href="https://decisionfc.com/privacy/"', 'the privacy link');
+// What it does not touch is a URL it never parsed: the links inside the boot
+// markup below, and every path the app builds at runtime.
+//
+// All of them by one rule. They were listed one at a time, and the three added
+// since led to a missing page on itch's own host. They open beside the game,
+// because in here the game is a frame and following one in place loses it.
+html = must(
+  html,
+  /<a class="boot-link" href="\/([^"]*)"/g,
+  '<a class="boot-link" target="_blank" rel="noopener" href="https://decisionfc.com/$1"',
+  'the boot links',
+);
 
 // The boot screen is the loading splash here, not an SEO surface. One line
 // changes: the footer should send a player to the game's home rather than
 // describe a site they are not on.
 html = must(
   html,
-  /<a class="boot-link" href="https:\/\/decisionfc\.com\/football-career-games\/">[^<]*<\/a>/,
-  '<a class="boot-link" href="https://decisionfc.com/">decisionfc.com</a>',
+  /(<a class="boot-link"[^>]*href="https:\/\/decisionfc\.com\/)football-career-games\/">[^<]*<\/a>/,
+  '$1">decisionfc.com</a>',
   'the boot footer link',
 );
 
@@ -119,6 +127,7 @@ const SITE_ONLY = [
   'og-card.png',
   'manifest.webmanifest',
   '_headers',
+  '404.html',
   'privacy',
   'about',
   'contact',

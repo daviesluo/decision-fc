@@ -69,7 +69,7 @@ const striker = (overall: number) => ({
   position: 'ST' as const, age: 25, archetype: 'technical' as const,
   attributes: { pace: overall, shooting: overall, passing: overall, dribbling: overall, defending: overall, physical: overall },
   hidden: { developmentProfile: 'normal' as const, consistency: 60, injuryProneness: 40 },
-  personality: 'resolute' as const, dopingBan: false, overall, marketValue: 1_000_000,
+  dopingBan: false, overall, marketValue: 1_000_000,
 });
 
 /** Play a whole career, always taking the option at `chooser`. */
@@ -375,7 +375,7 @@ describe('tactical fit', () => {
       position: 'ST' as const, age: 25, archetype: 'pace' as const,
       attributes: { pace: 92, shooting: 84, passing: 45, dribbling: 78, defending: 25, physical: 80 },
       hidden: { developmentProfile: 'normal' as const, consistency: 60, injuryProneness: 40 },
-      personality: 'resolute' as const, dopingBan: false, overall: 80, marketValue: 0,
+      dopingBan: false, overall: 80, marketValue: 0,
     };
     const counterFit = tacticalFit(player, index.club('real-madrid')); // counter
     const possessionFit = tacticalFit(player, index.club('man-city')); // possession
@@ -396,7 +396,7 @@ describe('finance', () => {
     position: 'ST' as const, age: 25, archetype: 'technical' as const,
     attributes: { pace: 80, shooting: 80, passing: 70, dribbling: 78, defending: 30, physical: 75 },
     hidden: { developmentProfile: 'normal' as const, consistency: 60, injuryProneness: 40 },
-    personality: 'resolute' as const, dopingBan: false, overall: 80, marketValue: 30_000_000,
+    dopingBan: false, overall: 80, marketValue: 30_000_000,
   };
 
   it('values the same player lower in a weaker league', () => {
@@ -1548,7 +1548,7 @@ describe('market standing', () => {
       position: 'ST' as const, age: 25, archetype: 'technical' as const,
       attributes: { pace: 80, shooting: 82, passing: 70, dribbling: 78, defending: 30, physical: 76 },
       hidden: { developmentProfile: 'normal' as const, consistency: 60, injuryProneness: 40 },
-      personality: 'resolute' as const, dopingBan: false, overall: 80, marketValue: 30_000_000,
+      dopingBan: false, overall: 80, marketValue: 30_000_000,
     };
     const here = index.club('brighton'); // reputation 76
     const context = (f: MarketForm) => ({
@@ -2035,6 +2035,7 @@ describe('the rules this project states in prose', () => {
           injuryWeeks: 0,
           continentalRounds: 8,
           temporaryDelta: 0,
+          playedAFinal: false,
           firstSeason: false,
         });
         goals.push(stats.goals);

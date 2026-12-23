@@ -23,8 +23,9 @@ sh bin/gates.sh   # every check CI runs, in CI's order; stops at the first failu
 # this set on every pull request — the logic sweeps included, at full size.
 # They were "run them if you touched the engine" until a player found three
 # shipped bugs in a week that every one of them would have caught.
-pnpm test         # 148 tests: engine invariants, the rules the docs state,
-                  # content integrity, saves, ads
+pnpm test         # 206 tests: engine invariants, the rules the docs state,
+                  # every printed line held to what happens, content, saves,
+                  # ads, the database's shape
 pnpm typecheck    # engine + content + web — sources *and* tests
 pnpm lint         # ESLint — and a static ban on impurity inside the engine
 pnpm build
@@ -39,7 +40,9 @@ pnpm fairness --assert  # every option does what it said · every card is a real
                         # decision · printed odds are real · no rigged start
 pnpm market             # 500 played careers, 15 offer-realism rules — must
                         # print "Every rule holds" (non-zero exit otherwise)
-pnpm skill --assert     # is this a luck game? same seeds, five ways of playing
+pnpm skill --assert     # is this a luck game? same seeds, five ways of playing.
+                        # And is a gamble a choice? always gambling against never
+                        # gambling has to finish within 10%
 pnpm deck               # would anybody ever pick the other option? prices every
                         # card's options in one currency and names the ones that
                         # are not a decision. Prints; does not fail the build
@@ -163,18 +166,21 @@ docs/              The front page (README.md), this map, design.md (the
 | `engine/career/ending.ts` | When a career stops, and the transition to the summary. |
 | `engine/career/decisions.ts` | Transfer windows, renewals, academies: which clubs come calling and on what terms. |
 | `engine/career/events.ts` | The event deck — **forty-eight** cards, each with its gate, its odds and a one-clause reason on every downside. Thirty in the first deck, twenty added when it was widened, two I deleted. |
+| `engine/career/ability.ts` | The one way a rating is moved by a card, so that a printed +2 is +2. |
+| `engine/career/cards.test.ts` | Every printed line held to the number that then changes, over 240 careers. |
 | `engine/model/role.ts` | The squad ladder and `roleCeiling` — the rule that ability, not luck, decides where you stand. |
 | `engine/model/growth.ts` | Two-year development cycles. **The ages are retuned** — the first curve peaked a median career at twenty-four; these peak a footballer at twenty-eight, and the three profiles visibly differ. |
-| `engine/model/attributes.ts` | `START_BASE` — what a sixteen-year-old is rated. Small constant, enormous consequences (see [design.md](design.md)). |
+| `engine/model/attributes.ts` | `START_RATING` — what a sixteen-year-old is rated, the same in every position. Small constant, enormous consequences (see [design.md](design.md)). |
 | `engine/model/finance.ts` | Market value, fees, wages, signing bonuses, tax, spending. |
 | `engine/model/market.ts` | Who is watching: form, standing and which leagues are in reach. |
 | `engine/sim/trophies.ts` | Titles, continental runs and promotion/relegation. |
 | `engine/career/summary.ts` | Legacy score and the twenty-five endings, ranked by rarity rather than by list order. |
 | `content/src/i18n/en.ts` | **The schema.** `zh.ts` is typed against it, so a missing key is a build error, not a blank card in production. |
 | `web/src/lib/game.ts` | `DISTRIBUTIONS` — percentile anchors for the three boards. Regenerate after balance changes. Also `readSave`, which decides whether a saved career resumes, and whether it can still be ranked. |
-| `backend/edge/handler.ts` | The whole submission endpoint: validation, rate limit, replay, storage, ranks. Both entry points are thin wrappers around it. |
+| `backend/edge/handler.ts` | The whole submission endpoint: validation, rate limit, replay, storage, ranks. Both entry points are thin wrappers around it, and `handler.test.ts` runs it with the real engine. |
 | `backend/sql/*.sql` | The database, in order. RLS on with no policies on every table, so nothing reaches them with the anon key — reads and writes go through definer functions with one shape each. |
 | `web/src/lib/telemetry.ts` | The funnel: one event name per call, one integer per name per day on the server, and nothing that could identify anybody. |
+| `web/src/lib/feedback.ts` | The Settings feedback form: a kind, a language and the words, and nothing else. `backend/sql/005` stores it. |
 | `web/src/lib/storage.ts` | Every key this game writes, and the rename that put them in one namespace. Runs the migration when the module evaluates, which is the only point early enough. |
 | `web/scripts/build-sw.mjs` | The offline shell: network-first HTML, cache-first hashed assets, a five-file precache generated from the build. |
 
@@ -199,7 +205,9 @@ docs/              The front page (README.md), this map, design.md (the
   response also carries `nosniff`,
   `SAMEORIGIN` framing (no other site can embed the game), a tight
   referrer policy, a locked-down `Permissions-Policy` and a one-year
-  `Strict-Transport-Security`, set in `apps/web/public/_headers`. There is
+  `Strict-Transport-Security`, set in `apps/web/public/_headers`. Scripts and
+  fonts get no long cache life there, because a rule covers a 404 too (handbook
+  §1). There is
   deliberately no Content-Security-Policy while the ad tag's origins are
   unsettled; the header file says so, at length, so the omission reads as a
   decision rather than an oversight.
@@ -294,9 +302,10 @@ and only the centre 80% is guaranteed, so its `maskable` variant has the mark
 scaled into that safe circle over a full-bleed background. Verified against
 circle, squircle and no-crop, down to 32px.
 
-The manifest is **English only** — no CJK — and the icons are PNG: an SVG at
-eight thousand blades is megabytes, which is the wrong thing to ship as a
-favicon and the wrong thing to keep in git.
+The manifest is **English only** — no CJK — and the icons are JPEG: the
+artwork is grass and soft light with no transparency, which PNG stores badly, and
+an SVG at eight thousand blades is megabytes, which is the wrong thing to ship as
+a favicon and the wrong thing to keep in git.
 
 **The name follows the domain: decisionfc.com → Decision FC.** Changing it
 again is four strings: `name` and `short_name` in the manifest,

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import type { Pace } from '@bg/engine';
 import { useI18n } from '../lib/i18n';
 import { SettingsSheet } from '../components/SettingsSheet';
-import { Button, Screen, Sheet } from '../components/ui';
-import { DAILY_PACE, dailySeed, markPlayedToday, playedToday } from '../lib/daily';
+import { Bullets, Button, Screen, Sheet } from '../components/ui';
+import { DAILY_PACE, dailySeed, nextChallengeAt, playedToday } from '../lib/daily';
+import { HowToSheet } from '../components/HowToSheet';
 import { DailyIcon, HowToIcon, RankingsIcon, SettingsIcon } from '../components/IntroIcons';
 import { markNewsSeen, newsSeen } from '../lib/news';
 
@@ -57,7 +58,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
             <div className="animate-rise my-auto">
               <div className="intro-eyebrow mb-2.5 flex items-center gap-2">
                 <span className="h-[3px] w-6 rounded-full bg-lime-500" />
-                <span className="display text-[11px] font-bold uppercase tracking-[0.26em] text-lime-400">
+                <span className="display text-note font-bold uppercase tracking-[0.26em] text-lime-400">
                   {t('app.title')}
                 </span>
               </div>
@@ -65,7 +66,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
               <h1 className="intro-title display font-bold uppercase leading-[0.95]">
                 {t('intro.title')}
               </h1>
-              <p className="intro-sub mt-3 max-w-[30ch] text-[14.5px] leading-relaxed text-balance text-white/50">
+              <p className="intro-sub mt-3 max-w-[30ch] text-lead [&:lang(zh)]:max-w-none leading-relaxed text-balance text-white/55">
                 {t('intro.subtitle')}
               </p>
               {/* itch.io only. There the game is an iframe on someone else's
@@ -77,7 +78,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
                   href="https://decisionfc.com/"
                   target="_blank"
                   rel="noopener"
-                  className="mt-3 inline-block text-[11.5px] leading-snug text-lime-400/75 underline decoration-lime-400/30 underline-offset-4 transition-colors hover:text-lime-300"
+                  className="mt-3 inline-block text-note leading-snug text-lime-400/75 underline decoration-lime-400/30 underline-offset-4 transition-colors hover:text-lime-300"
                 >
                   {t('intro.itchHome')}
                 </a>
@@ -88,16 +89,17 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
         bottom={
           <div className="relative">
             <div className="mb-2 flex items-center justify-between">
-              <span className="display text-[11px] font-bold uppercase tracking-[0.18em] text-white/40">
+              <span className="display text-note font-bold uppercase tracking-[0.18em] text-white/55">
                 {t('intro.pace')}
               </span>
               <div className="flex items-center gap-1">
                 {(['en', 'zh'] as const).map((code) => (
                   <button
                     key={code}
+                    aria-pressed={locale === code}
                     onClick={() => setLocale(code)}
-                    className={`rounded px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                      locale === code ? 'bg-white/14 text-chalk' : 'text-white/35 hover:text-white/70'
+                    className={`hit rounded px-2.5 py-1 text-note font-bold transition-colors ${
+                      locale === code ? 'bg-white/14 text-chalk' : 'text-white/55 hover:text-white/70'
                     }`}
                   >
                     {code === 'en' ? 'EN' : '中文'}
@@ -106,7 +108,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
                 <button
                   onClick={() => setSettingsOpen(true)}
                   aria-label={t('settings.open')}
-                  className="ml-1 rounded px-2 py-1 text-white/45 transition-colors hover:text-white/80"
+                  className="hit ml-1 rounded px-2 py-1 text-white/55 transition-colors hover:text-white/80"
                 >
                   <SettingsIcon size={16} />
                 </button>
@@ -129,10 +131,10 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
                         : 'border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.07]'
                     }`}
                   >
-                    <div className={`display text-[15px] font-bold uppercase ${active ? 'text-lime-400' : ''}`}>
+                    <div className={`display text-lead font-bold uppercase ${active ? 'text-lime-400' : ''}`}>
                       {t(`intro.pace${key}`)}
                     </div>
-                    <div className="mt-0.5 text-[10px] leading-tight text-white/40">
+                    <div className="mt-0.5 text-micro leading-tight text-white/55">
                       {t(`intro.pace${key}Short`)}
                     </div>
                   </button>
@@ -162,11 +164,11 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
                     className={`[grid-area:1/1] ${shown ? '' : 'invisible'}`}
                     aria-hidden={shown ? undefined : true}
                   >
-                    <p className="text-[11px] font-semibold leading-snug text-lime-400/90">
+                    <p className="text-note font-semibold leading-snug text-lime-400/90">
                       {t(`intro.pace${key}Cards`)}
                     </p>
-                    <p className="mt-1 text-[10.5px] leading-snug text-white/60">{t(`intro.pace${key}Desc`)}</p>
-                    <p className="mt-1 text-[10px] leading-snug text-white/35">{t('intro.paceNote')}</p>
+                    <p className="mt-1 text-note leading-snug text-white/60">{t(`intro.pace${key}Desc`)}</p>
+                    <p className="mt-1 text-micro leading-snug text-white/55">{t('intro.paceNote')}</p>
                   </div>
                 );
               })}
@@ -194,14 +196,14 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
               >
                 <DailyIcon size={18} active={!done} />
                 <span className="min-w-0 flex-1">
-                  <span className="display block truncate text-[12px] font-bold uppercase tracking-wide">
+                  <span className="display block truncate text-note font-bold uppercase tracking-wide">
                     {t('intro.daily')}
                   </span>
-                  <span className="block truncate text-[10px] leading-tight text-white/40">
+                  <span className="block truncate text-micro leading-tight text-white/55">
                     {done ? t('intro.dailyDone') : t('intro.dailyToday')}
                   </span>
                 </span>
-                <span className="shrink-0 text-[13px] text-white/25">›</span>
+                <span className="shrink-0 text-body text-white/55">›</span>
               </button>
 
               {/* What changed since they were last here — a dot rather than a
@@ -216,14 +218,14 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
                     <span className="h-2 w-2 rounded-full bg-lime-400" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="display block truncate text-[12px] font-bold tracking-wide uppercase">
+                    <span className="display block truncate text-note font-bold tracking-wide uppercase">
                       {t('intro.news')}
                     </span>
-                    <span className="block truncate text-[10px] leading-tight text-white/40">
+                    <span className="block truncate text-micro leading-tight text-white/55">
                       {t('intro.newsHint')}
                     </span>
                   </span>
-                  <span className="shrink-0 text-[13px] text-white/25">›</span>
+                  <span className="shrink-0 text-body text-white/55">›</span>
                 </button>
               ) : null}
 
@@ -239,14 +241,14 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
               >
                 <HowToIcon size={18} />
                 <span className="min-w-0 flex-1">
-                  <span className="display block truncate text-[12px] font-bold uppercase tracking-wide">
+                  <span className="display block truncate text-note font-bold uppercase tracking-wide">
                     {t('intro.howto')}
                   </span>
-                  <span className="block truncate text-[10px] leading-tight text-white/40">
+                  <span className="block truncate text-micro leading-tight text-white/55">
                     {t('intro.howtoHint')}
                   </span>
                 </span>
-                <span className="shrink-0 text-[13px] text-white/25">›</span>
+                <span className="shrink-0 text-body text-white/55">›</span>
               </button>
 
               <button
@@ -255,14 +257,14 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
               >
                 <RankingsIcon size={18} />
                 <span className="min-w-0 flex-1">
-                  <span className="display block truncate text-[12px] font-bold uppercase tracking-wide">
+                  <span className="display block truncate text-note font-bold uppercase tracking-wide">
                     {t('intro.boards')}
                   </span>
-                  <span className="block truncate text-[10px] leading-tight text-white/40">
+                  <span className="block truncate text-micro leading-tight text-white/55">
                     {t('intro.boardsHint')}
                   </span>
                 </span>
-                <span className="shrink-0 text-[13px] text-white/25">›</span>
+                <span className="shrink-0 text-body text-white/55">›</span>
               </button>
             </div>
           </div>
@@ -270,20 +272,27 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
       />
 
       <Sheet open={sheet === 'daily'} onClose={() => setSheet(null)} title={t('intro.daily')}>
-        <Bullets items={[t('intro.daily_world'), t('intro.daily_pace'), t('intro.daily_you')]} />
+        <Bullets items={[t('intro.daily_world'), t('intro.daily_pace'), t('intro.daily_field')]} />
+        <p className="mt-3 text-note leading-snug text-white/55">
+          {t('intro.dailyNext', {
+            time: nextChallengeAt().toLocaleTimeString(locale === 'zh' ? 'zh-CN' : 'en-GB', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          })}
+        </p>
 
         <div className="mt-4 space-y-2">
           <Button
             variant="primary"
             onClick={() => {
-              markPlayedToday();
               setSheet(null);
               // Not `pace` — the daily is the same challenge for everyone or it
               // is not a challenge. See `DAILY_PACE`.
               onStart(DAILY_PACE, dailySeed());
             }}
           >
-            {t('intro.dailyToday')}
+            {done ? t('intro.dailyAgain') : t('intro.dailyToday')}
           </Button>
           <Button variant="ghost" onClick={() => setSheet(null)}>
             {t('intro.boardsGot')}
@@ -300,8 +309,8 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
         }}
         title={t('intro.newsTitle')}
       >
-        <ul className="space-y-2 text-[12.5px] leading-snug text-white/60">
-          {(['fit', 'minutes', 'daily', 'offline'] as const).map((key) => (
+        <ul className="space-y-2 text-body leading-snug text-white/60">
+          {(['cards', 'gamble', 'offline', 'feedback'] as const).map((key) => (
             <li key={key} className="flex gap-2">
               <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-lime-500" />
               <span>{t(`intro.news_${key}`)}</span>
@@ -323,23 +332,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
         </div>
       </Sheet>
 
-      <Sheet open={sheet === 'howto'} onClose={() => setSheet(null)} title={t('intro.howtoTitle')}>
-        {/* Order matters: what you do, then what decides how it goes. */}
-        <Bullets
-          items={(['play', 'cards', 'seasons', 'odds', 'ability', 'tactics', 'ending'] as const).map((key) => (
-            <>
-              <strong className="text-chalk">{t(`intro.howto_${key}_title`)}</strong>{' '}
-              {t(`intro.howto_${key}`)}
-            </>
-          ))}
-        />
-
-        <div className="mt-4">
-          <Button variant="ghost" onClick={() => setSheet(null)}>
-            {t('intro.boardsGot')}
-          </Button>
-        </div>
-      </Sheet>
+      <HowToSheet open={sheet === 'howto'} onClose={() => setSheet(null)} />
 
       <Sheet open={sheet === 'boards'} onClose={() => setSheet(null)} title={t('intro.boardsTitle')}>
         <Bullets
@@ -350,7 +343,7 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
             </>
           ))}
         />
-        <p className="mt-3 text-[11.5px] leading-snug text-white/40">{t('intro.boardsTension')}</p>
+        <p className="mt-3 text-note leading-snug text-white/55">{t('intro.boardsTension')}</p>
 
         <div className="mt-4">
           <Button variant="ghost" onClick={() => setSheet(null)}>
@@ -361,27 +354,5 @@ export function IntroScreen({ onStart }: { onStart: (pace: Pace, seed?: string) 
 
       <SettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
-  );
-}
-
-/**
- * A short list, not a paragraph.
- *
- * The three explainer sheets each opened with a block of four or five
- * sentences, and a block of four or five sentences on a phone is a block
- * nobody finishes. One idea per line, the name of the thing in white, the rest
- * in grey — the same shape the "How to play" sheet already used and the only
- * one of the three anybody read.
- */
-function Bullets({ items }: { items: React.ReactNode[] }) {
-  return (
-    <ul className="space-y-2.5 text-[12.5px] leading-snug text-white/60">
-      {items.map((item, i) => (
-        <li key={i} className="flex gap-2">
-          <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-lime-500" />
-          <span>{item}</span>
-        </li>
-      ))}
-    </ul>
   );
 }

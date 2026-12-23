@@ -39,11 +39,11 @@ export function HonoursShelf({ state }: { state: CareerState }) {
 
   return (
     <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-      <div className="mb-2 text-[10px] tracking-[0.14em] text-white/35 uppercase">
+      <div className="mb-2 text-micro tracking-[0.14em] text-white/55 uppercase">
         {t('career.honours')}
       </div>
       {empty ? (
-        <p className="text-[12px] leading-snug text-white/35">{t('career.honoursEmpty')}</p>
+        <p className="text-note leading-snug text-white/55">{t('career.honoursEmpty')}</p>
       ) : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {[...trophies].map(([trophy, { count, clubId, leagueId }]) => (
@@ -55,7 +55,7 @@ export function HonoursShelf({ state }: { state: CareerState }) {
                 leagueId={leagueId}
                 size={20}
               />
-              {count > 1 ? <span className="num text-[12px] text-white/70">×{count}</span> : null}
+              {count > 1 ? <span className="num text-note text-white/70">×{count}</span> : null}
             </span>
           ))}
           {/*
@@ -68,11 +68,11 @@ export function HonoursShelf({ state }: { state: CareerState }) {
           {[...awards].map(([award, count]) => (
             <span key={award} className="flex items-center gap-1" title={t(`awards.${award}`)}>
               {AWARD_ART[award] ? (
-                <img src={asset(`trophies/${AWARD_ART[award]}`)} alt="" width={20} height={20} className="shrink-0" />
+                <img src={asset(`trophies/${AWARD_ART[award]}`)} alt="" width={20} height={20} className="h-5 shrink-0 object-contain" />
               ) : (
                 <AwardMedal size={20} title={t(`awards.${award}`)} />
               )}
-              {count > 1 ? <span className="num text-[12px] text-white/70">×{count}</span> : null}
+              {count > 1 ? <span className="num text-note text-white/70">×{count}</span> : null}
             </span>
           ))}
         </div>

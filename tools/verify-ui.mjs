@@ -17,8 +17,8 @@
  * `--desktop` adds the four things that only mean anything with a mouse and a
  * wide window, and each of them is here because it was once wrong: the game
  * panel must be a centred, height-capped object rather than a 420px column
- * stretched down a 1080px window; the rewarded ad must fill that panel and not
- * the browser; a sheet must dock to the panel rather than to the bottom of the
+ * stretched down a 1080px window; the screen under a rewarded ad must fill that
+ * panel and not the browser; a sheet must dock to the panel rather than to the bottom of the
  * screen a long way beneath it; and the number keys must actually play the
  * career.
  *
@@ -71,7 +71,7 @@ const DESKTOP = process.argv.includes('--desktop');
  * midnight, after which the seed was gone.
  *
  * `page.clock.setFixedTime` freezes what the page reads from `Date` and leaves
- * the timers alone, so animations, the ad countdown and every `setTimeout` in
+ * the timers alone, so animations and every `setTimeout` in
  * the app run exactly as they do for a player — this is not a fake-timer
  * install. Noon rather than midnight so a machine on a non-UTC clock lands on
  * the same date either way.
@@ -108,9 +108,10 @@ const SETTINGS = { en: 'Settings', zh: '设置' };
 const HANDBOOK = { en: 'Strategy handbook', zh: '进阶攻略' };
 const ABOUT = { en: 'About Decision FC', zh: '关于游戏' };
 const FAQ = { en: 'FAQ', zh: '常见问题' };
+const FEEDBACK = { en: 'Send feedback', zh: '意见反馈' };
 const DAILY = { en: 'Daily challenge', zh: '每日挑战' };
-const DAILY_START = { en: "Today's career", zh: '今天的生涯' };
-const DAILY_STANDING = { en: "Today's challenge", zh: '今日挑战' };
+const DAILY_START = { en: "Play today's challenge", zh: '开始今天的挑战' };
+const DAILY_STANDING = DAILY;
 
 /**
  * What a player who used the career archive still has on their device.
@@ -140,6 +141,9 @@ const VIEWPORTS = DESKTOP
     ]
   : [{ width: 375, height: 667, career: true }];
 
+/** The smallest step of the type scale in `styles/app.css`. */
+const SMALLEST_TEXT = 10;
+
 /** The cap declared in `styles/app.css`. Kept in step by the check below. */
 const FRAME_MAX_HEIGHT = 780;
 /**
@@ -159,11 +163,26 @@ const TWO_COL_MIN_WIDTH = 1040;
 
 const browser = await chromium.launch(LAUNCH);
 let failed = false;
+let finishedSave = null;
 
-for (const viewport of VIEWPORTS) {
+/** Runs in the page: the shape is `Stored` in `lib/ads.ts`. */
+const spendFreeReplay = () => {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  localStorage.setItem('fc:ads', JSON.stringify({ day, replays: 1 }));
+};
+
+/**
+ * Every size and language at once. Each has a browser context of its own and
+ * shares nothing with the others, and most of a career is the game's own beats:
+ * one after another it was minutes of a machine doing nothing.
+ */
+await Promise.all(VIEWPORTS.flatMap((viewport) => ['en', 'zh'].map((locale) => playThrough(viewport, locale))));
+
+async function playThrough(viewport, locale) {
   const size = `${viewport.width}×${viewport.height}`;
-
-  for (const locale of ['en', 'zh']) {
+  {
     const context = await browser.newContext({
       viewport: { width: viewport.width, height: viewport.height },
     });
@@ -180,9 +199,12 @@ for (const viewport of VIEWPORTS) {
     }
     const errors = [];
     const notFound = new Set();
-    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    // The feedback walk below refuses its first message on purpose, and the
+    // browser logs that refusal as an error. It is the one that is expected.
+    const refused = (url) => url.includes('/rpc/bg_feedback_send');
+    page.on('console', (m) => m.type() === 'error' && !refused(m.location().url) && errors.push(m.text()));
     page.on('pageerror', (e) => errors.push(String(e)));
-    page.on('response', (r) => r.status() >= 400 && notFound.add(`${r.status()} ${r.url()}`));
+    page.on('response', (r) => r.status() >= 400 && !refused(r.url()) && notFound.add(`${r.status()} ${r.url()}`));
 
     /**
      * The harness must not talk to the live leaderboard.
@@ -319,6 +341,7 @@ for (const viewport of VIEWPORTS) {
      * clamped is skipped: it has no last line to strand.
      */
     const orphans = async (label) => {
+      await legible(label);
       const found = await page.evaluate(() => {
         const BLOCKY = new Set(['block', 'flex', 'grid', 'list-item', 'table', 'table-cell', 'flow-root', 'inline-block', 'inline-flex', 'inline-grid']);
         const blockOf = (node) => {
@@ -381,8 +404,62 @@ for (const viewport of VIEWPORTS) {
     };
     const orphanSeen = new Map();
 
+    /**
+     * Nothing on screen is set smaller than ten pixels.
+     *
+     * The game had twenty-six type sizes, a third of them under ten, down to a
+     * seven-pixel label on the rating. Chinese characters are not readable at
+     * that size at all. The scale in `app.css` has six sizes and starts at ten.
+     *
+     * The number drawn on the shirt is artwork and is left out, and so is
+     * anything that is not showing.
+     */
+    const legible = async (label) => {
+      const found = await page.evaluate((floor) => {
+        const out = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const el = n.parentElement;
+          if (!n.nodeValue.trim() || !el || el.closest('svg,script,style,noscript')) continue;
+          const size = parseFloat(getComputedStyle(el).fontSize);
+          if (size < floor && el.getClientRects().length) out.push(`“${n.nodeValue.trim().slice(0, 24)}” at ${size}px`);
+        }
+        return out;
+      }, SMALLEST_TEXT);
+      for (const f of found) if (!tinySeen.has(f)) tinySeen.set(f, label);
+    };
+    const tinySeen = new Map();
+
     await overflow('intro');
     await orphans('intro');
+
+    /**
+     * The letters are drawn in the font the page asks for.
+     *
+     * Asked of the browser rather than of the stylesheet. The files that
+     * shipped for months were the accented half of the typeface, with no plain
+     * letter or digit in them, so every word fell back to the system font while
+     * the stylesheet, the network and the font list all said it had loaded.
+     */
+    {
+      const cdp = await context.newCDPSession(page);
+      await page.evaluate(() => document.fonts.ready);
+      await cdp.send('DOM.enable');
+      await cdp.send('CSS.enable');
+      const { root } = await cdp.send('DOM.getDocument');
+      for (const [selector, family] of [
+        ['.intro-title', /^Barlow Condensed/],
+        ['[data-pace="quick"]', /^Barlow/],
+      ]) {
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        // Chinese text has no Barlow letters in it and is meant to fall back.
+        if (locale === 'en' && !fonts.some((f) => family.test(f.familyName) && f.glyphCount > 0)) {
+          fail(`${selector} is drawn in ${fonts.map((f) => f.familyName).join(', ') || 'nothing'}, not in the game's own font`);
+        }
+      }
+      await cdp.detach();
+    }
 
     /**
      * Every reference sheet, read while it is open.
@@ -429,6 +506,54 @@ for (const viewport of VIEWPORTS) {
       await readOpenSheet(label);
     }
 
+    /**
+     * A message from the player: sent as he wrote it, and still in the box when
+     * it could not be. The answer comes from a stand-in, because a gate that
+     * wrote to the real inbox would fill it.
+     */
+    {
+      const sent = [];
+      let answer = { status: 503, body: '{}' };
+      await page.route(/rpc\/bg_feedback_send/, async (route) => {
+        // The browser asks first, because the page and the database are on two hosts.
+        if (route.request().method() === 'POST') sent.push(route.request().postDataJSON());
+        await route.fulfill({
+          contentType: 'application/json',
+          headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
+          ...answer,
+        });
+      });
+      const words = locale === 'en' ? 'The loan card had two clubs on it.' : '租借卡上写了两家俱乐部，第二家点不动。';
+      await page.getByRole('button', { name: SETTINGS[locale] }).first().click();
+      await page.waitForTimeout(300);
+      await page.locator('[data-sheet]').getByText(FEEDBACK[locale], { exact: true }).first().click();
+      await page.waitForTimeout(350);
+      const form = page.locator('[data-sheet]').last();
+      const box = form.locator('textarea');
+      const send = form.locator('button').last();
+      await orphans('feedback form');
+      await overflow('feedback form');
+      if (await send.isEnabled()) fail('the feedback form offers to send an empty message');
+      await form.getByRole('radio').nth(1).click();
+      await box.fill(words);
+      await send.click();
+      await form.locator('[data-feedback="failed"]').waitFor({ timeout: 4000 }).catch(() => fail('feedback that failed to send says nothing'));
+      await orphans('feedback form, not sent');
+      if ((await box.inputValue()) !== words) fail('feedback that failed to send lost what was written');
+      answer = { status: 200, body: '"ok"' };
+      await send.click();
+      await form.locator('[data-feedback="sent"]').waitFor({ timeout: 4000 }).catch(() => fail('feedback that was sent says nothing'));
+      await orphans('feedback form, sent');
+      const last = JSON.stringify(sent.at(-1));
+      if (sent.length !== 2 || last !== JSON.stringify({ p_kind: 'idea', p_locale: locale, p_body: words })) {
+        fail(`feedback went out as ${last} after ${sent.length} tries`);
+      }
+      for (let tries = 0; tries < 4 && (await page.locator('[data-sheet]').count()) > 0; tries += 1) {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
+      }
+    }
+
     // The retired archive key, written before boot, must be gone after it.
     if ((await page.evaluate(() => localStorage.getItem('fc:history:v1'))) !== null) {
       fail('the retired career-archive key survived boot — storage.ts did not delete it');
@@ -456,7 +581,9 @@ for (const viewport of VIEWPORTS) {
       // resolving against `.app-frame` is what does this, and it is one CSS
       // property away from silently reverting to viewport-fixed.
       await page.getByText(BOARDS[locale], { exact: false }).first().click();
-      await page.waitForTimeout(300);
+      // Measured once it has finished sliding up: on a busy machine a fixed wait
+      // catches it a few pixels short.
+      await page.locator('[data-sheet] > div:last-child').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
       const sheet = await page.locator('[data-sheet] > div:last-child').boundingBox();
       if (!sheet) fail('the rankings sheet did not open');
       else if (frame && sheet.y + sheet.height > frame.y + frame.height + 2) {
@@ -477,7 +604,7 @@ for (const viewport of VIEWPORTS) {
       await page.waitForTimeout(300);
       await overflow('identity');
       await orphans('identity');
-      await page.locator('input:not([type="number"])').first().fill('Hernández');
+      await page.locator('input:not([data-shirt-number])').first().fill('Hernández');
       await page.getByText(CONFIRM[locale], { exact: false }).first().click();
       await page.waitForTimeout(600);
       await readSeed();
@@ -492,7 +619,7 @@ for (const viewport of VIEWPORTS) {
       }
       console.log(`${size} ${locale}: layout ok`);
       await context.close();
-      continue;
+      return;
     }
 
     /**
@@ -534,7 +661,7 @@ for (const viewport of VIEWPORTS) {
     await overflow('identity');
     await orphans('identity');
 
-    await page.locator('input:not([type="number"])').first().fill('Hernández');
+    await page.locator('input:not([data-shirt-number])').first().fill('Hernández');
     await page.getByText(CONFIRM[locale], { exact: false }).first().click();
     await page.waitForTimeout(500);
     await readSeed();
@@ -663,6 +790,31 @@ for (const viewport of VIEWPORTS) {
       await orphans(`card ${cards}`);
     }
 
+    /**
+     * The last card's own result, on the career screen, before the summary.
+     *
+     * The game went straight to the summary, so the final line was never seen
+     * and a trophy won in the last season was never celebrated. The phase is
+     * checked as well: a held screen that is not the end of a career is a
+     * career with no card on it.
+     *
+     * A career he chose to end has no result and goes straight to the summary,
+     * so the harness only expects the held screen where a season was played.
+     */
+    const retired = await page.evaluate(() => window.__fcState?.phase === 'summary' && window.__fcState.lastResult === null);
+    const finish = page.locator('[data-finish]');
+    if (retired) {
+      if ((await finish.count()) > 0) fail('a career he chose to end stops at an empty career screen');
+    } else if (!(await finish.waitFor({ timeout: 8000 }).then(() => true).catch(() => false))) {
+      fail('the last card went to the summary with no result on the career screen');
+    } else {
+      if ((await page.evaluate(() => window.__fcState?.phase)) !== 'summary') fail('the career screen has no card and the career is not over');
+      await overflow('last result');
+      await orphans('last result');
+      // Waits out a celebration by itself: the button is under it until then.
+      await finish.click();
+    }
+
     await page.waitForTimeout(800);
     await overflow('summary');
     await orphans('summary');
@@ -683,50 +835,28 @@ for (const viewport of VIEWPORTS) {
 
     await page.screenshot({ path: `${SHOTS}/verify-${DESKTOP ? 'desk-' : ''}${locale}-summary.png` });
 
-    // ---- the ad, which must not take the whole screen ----------------------
+    // The finished career, kept for the ad check at the bottom of this file.
+    finishedSave ??= await page.evaluate(() => localStorage.getItem('fc:save:v2'));
+
+    // ---- a replay where there is no ad network -----------------------------
     /**
-     * Spend today's free replay, so the button at the end of the career opens
-     * the rewarded ad instead of restarting silently. The shape is `Stored` in
-     * `lib/ads.ts`.
+     * With today's free replay spent, a replay on a host with no ad network
+     * still starts at once. It used to play the game's own promotion against a
+     * countdown, which made a player on itch.io wait for nobody's benefit.
      *
-     * Written **here**, immediately before the click, rather than once at page
-     * load — the ladder resets on the calendar day, and a career takes ninety
-     * seconds. A run that started at 23:59 UTC seeded the 29th, finished on the
-     * 30th, and `replaysToday` correctly threw the stale record away and handed
-     * out a free replay. The check then waited thirty seconds for an ad that was
-     * never coming and killed the whole harness. Exactly what "the ladder
-     * resets daily" is supposed to do, and exactly the wrong thing to assume
-     * would not happen during the run.
+     * The record is written **here**, immediately before the click, and not at
+     * page load: the ladder resets on the calendar day, and a run that crossed
+     * midnight was handed a free replay and tested nothing.
      */
-    await page.evaluate(() => {
-      const now = new Date();
-      const pad = (n) => String(n).padStart(2, '0');
-      const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-      localStorage.setItem('fc:ads', JSON.stringify({ day, replays: 1 }));
-    });
+    await page.evaluate(spendFreeReplay);
     await page.getByText(REPLAY[locale], { exact: false }).first().click();
-    // Bounded, and reported rather than thrown. A missing ad is one failed
-    // assertion among many; it should not take the other five sizes down with it.
-    const ad = await page
-      .waitForSelector('[data-ad]', { timeout: 8000 })
-      .then((handle) => handle.boundingBox())
-      .catch(() => null);
-    if (!ad) {
-      fail('the rewarded ad did not open on the second replay of the day');
-    } else {
-      await page.screenshot({ path: `${SHOTS}/verify-${DESKTOP ? 'desk-' : ''}${locale}-ad.png` });
-      if (DESKTOP) {
-        // A requirement, and a check rather than a comment: on a
-        // computer the ad is a panel in the middle of the page, never a
-        // takeover. `fixed inset-0` resolving against `.app-frame` is what
-        // holds it there.
-        const share = (ad.width * ad.height) / (viewport.width * viewport.height);
-        if (ad.width > FRAME_MAX_WIDTH + 1) fail(`the ad is ${Math.round(ad.width)}px wide — it escaped the frame`);
-        if (share > 0.35) fail(`the ad covers ${Math.round(share * 100)}% of the window`);
-      }
-      await overflow('ad');
-      await orphans('ad');
-    }
+    const onward = await page
+      .getByText(CONFIRM[locale], { exact: false })
+      .first()
+      .waitFor({ timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!onward) fail('a replay with no ad network did not start at once');
 
     const keys = await page.evaluate(
       () => (document.body.innerText.match(/\b[a-z]+\.[a-zA-Z_.]+\b/g) ?? []).slice(0, 6),
@@ -743,6 +873,9 @@ for (const viewport of VIEWPORTS) {
           [...orphanSeen].slice(0, 8).map(([text, where]) => `${text} (${where})`).join(' · '),
       );
     }
+    if (tinySeen.size) {
+      fail(`text under ${SMALLEST_TEXT}px: ` + [...tinySeen].slice(0, 6).map(([text, where]) => `${text} (${where})`).join(' · '));
+    }
     if (broken.length) fail(`broken images: ${broken.join(' ')}`);
     // A career that stops after a handful of cards means the harness lost the
     // flow, not that the career was short. Silence there is worse than a failure.
@@ -753,6 +886,182 @@ for (const viewport of VIEWPORTS) {
     if (keys.length) console.log('  ? dotted strings (check for raw i18n keys):', keys);
     await context.close();
   }
+}
+
+/**
+ * The rewarded ad, on the live hostname, against a stand-in for Google's script.
+ *
+ * The ad loads only on decisionfc.com, so nothing else in this file can reach
+ * it, and that is how it came to be unable to play at all without anybody
+ * knowing: the page never defined the function that asks for one. Here the live
+ * address is answered by the build under test and Google's script by a stand-in
+ * that reads the same queue the real one reads. Nothing leaves this machine.
+ *
+ * Three days in the life of an ad network: a video, no video, and a script that
+ * a blocker has stopped. All three have to end in the next career.
+ */
+{
+  const LIVE = 'https://decisionfc.com';
+  const standIn = (fills) => `(() => {
+    const queued = window.adsbygoogle || [];
+    window.__asked = 0;
+    const take = (o) => {
+      if (!o || o.type !== 'reward') return;
+      window.__asked += 1;
+      if (!${fills}) return o.adBreakDone({ breakStatus: 'notReady' });
+      o.beforeReward(() => setTimeout(() => { o.adViewed(); o.adBreakDone({ breakStatus: 'viewed' }); }, 5500));
+    };
+    queued.forEach(take);
+    window.adsbygoogle = { push: take };
+  })()`;
+  const size = DESKTOP ? { width: 1440, height: 900 } : { width: 375, height: 667 };
+  await Promise.all(
+    ['video', 'no video', 'blocked'].map(async (day) => {
+      const adFail = (message) => {
+        failed = true;
+        console.log(`  ✗ ad (${day}): ${message}`);
+      };
+      const context = await browser.newContext({ viewport: size, serviceWorkers: 'block' });
+      await context.route(`${LIVE}/**`, async (route) => {
+        const url = new URL(route.request().url());
+        const answer = await fetch(BASE + url.pathname);
+        await route.fulfill({
+          status: answer.status,
+          contentType: answer.headers.get('content-type') ?? undefined,
+          body: Buffer.from(await answer.arrayBuffer()),
+        });
+      });
+      await context.route(/supabase\.co|cloudflareinsights/, (route) => route.abort());
+      await context.route('**/adsbygoogle.js*', (route) =>
+        day === 'blocked' ? route.abort() : route.fulfill({ contentType: 'text/javascript', body: standIn(day === 'video') }),
+      );
+      const page = await context.newPage();
+      await page.addInitScript(([save]) => {
+        if (sessionStorage.getItem('seeded')) return;
+        sessionStorage.setItem('seeded', '1');
+        localStorage.setItem('fc:save:v2', save);
+        localStorage.setItem('fc:locale', 'en');
+      }, [finishedSave]);
+      await page.goto(LIVE, { waitUntil: 'load' });
+      await page.getByText(REPLAY.en).first().waitFor({ timeout: 15000 });
+      await page.evaluate(spendFreeReplay);
+      await page.waitForTimeout(400);
+      const began = Date.now();
+      await page.getByText(REPLAY.en).first().click();
+      if (day === 'video') {
+        const panel = await page
+          .locator('[data-ad]')
+          .waitFor({ timeout: 3000 })
+          .then(() => page.locator('[data-ad]').boundingBox())
+          .catch(() => null);
+        if (!panel) adFail('the screen under the video did not open');
+        // On a computer it stays inside the game's frame.
+        else if (DESKTOP && panel.width > FRAME_MAX_WIDTH + 1) adFail(`the ad screen is ${Math.round(panel.width)}px wide — it escaped the frame`);
+        // The old limit cut a video off after five seconds. This one runs past it.
+        await page.waitForTimeout(4800);
+        if ((await page.locator('[data-ad]').count()) === 0) adFail('the replay started while the video was still playing');
+      }
+      const next = await page
+        .getByText(CONFIRM.en)
+        .first()
+        .waitFor({ timeout: 8000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!next) adFail('the next career never started');
+      const asked = await page.evaluate(() => window.__asked ?? 0);
+      if (day !== 'blocked' && asked !== 1) adFail(`the game asked the network for ${asked} ads, and should ask for one`);
+      if (day === 'no video' && Date.now() - began > 2500) adFail('no video to show, and the player was kept waiting');
+      await context.close();
+    }),
+  );
+  console.log('ad: asked for on the live address, and every outcome ends in the next career');
+}
+
+/**
+ * A second go at the daily challenge is practice: the summary says so and
+ * nothing is sent. The first one, opened again, is still sent.
+ */
+if (DESKTOP) {
+  const PRACTICE = { en: 'Practice, not ranked', zh: '练习，不计排名' };
+  const save = finishedSave;
+  await Promise.all(
+    ['en', 'zh'].flatMap((locale) => [false, true].map(async (second) => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+      let sent = 0;
+      await context.route(/supabase\.co/, (route) => {
+        if (route.request().url().includes('career-submit') && route.request().method() === 'POST') sent += 1;
+        return route.abort();
+      });
+      const page = await context.newPage();
+      await page.addInitScript(([save, locale, second]) => {
+        localStorage.setItem('fc:save:v2', save);
+        localStorage.setItem('fc:locale', locale);
+        const day = save.match(/daily-(\d{4}-\d{2}-\d{2})/)?.[1];
+        if (second && day) localStorage.setItem('fc:daily', `${day} somebody|else`);
+      }, [save, locale, second]);
+      await page.goto(BASE, { waitUntil: 'load' });
+      await page.getByText(REPLAY[locale]).first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(700);
+      const says = (await page.getByText(PRACTICE[locale], { exact: true }).count()) > 0;
+      if (says !== second || (sent === 0) !== second) {
+        failed = true;
+        console.log(`  ✗ daily (${locale}, ${second ? 'second' : 'first'} go): practice shown ${says}, careers sent ${sent}`);
+      }
+      if (second) await page.screenshot({ path: `${SHOTS}/verify-desk-${locale}-daily-practice.png` });
+      await context.close();
+    })),
+  );
+  console.log('daily: the first finish is sent, a second go is practice');
+}
+
+/**
+ * The moment after a deploy: the page has arrived and its script has not, and
+ * the answer "not found" comes with a year to keep it. The game has to start by
+ * itself all the same, past the bad answer the browser now holds, whether the
+ * file is missing once or for a few seconds. A real server and no route at all,
+ * because one route on a page switches off the browser's cache, which is what is
+ * being tested. Nothing is sent from here: the page is not on one of the game's
+ * hosts, and the database's name does not resolve in this browser.
+ */
+if (!DESKTOP) {
+  const { createServer } = await import('node:http');
+  const cached = await chromium.launch({
+    ...LAUNCH,
+    args: [...(LAUNCH.args ?? []), '--host-resolver-rules=MAP *.supabase.co ~NOTFOUND'],
+  });
+  let missing = 0;
+  const server = createServer(async (request, response) => {
+    if (/\/assets\/index-[^/]+\.js$/.test(request.url) && missing > 0) {
+      missing -= 1;
+      response.writeHead(404, { 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Type': 'text/html' });
+      return response.end('not found');
+    }
+    const answer = await fetch(BASE + request.url);
+    response.writeHead(answer.status, { 'Content-Type': answer.headers.get('content-type') ?? 'text/plain' });
+    response.end(Buffer.from(await answer.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = `http://127.0.0.1:${server.address().port}/`;
+  for (const [name, times] of [['once', 1], ['for a few seconds', 3]]) {
+    const context = await cached.newContext({ viewport: { width: 375, height: 667 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
+    await page.addInitScript(() => localStorage.setItem('fc:locale', 'en'));
+    missing = times;
+    await page.goto(address, { waitUntil: 'load' });
+    const started = await page
+      .getByText(START.en, { exact: false })
+      .first()
+      .waitFor({ timeout: 15000 })
+      .then(() => true, () => false);
+    if (!started || missing > 0) {
+      failed = true;
+      console.log(`  ✗ deploy: the script was missing ${name} and the game never started`);
+    }
+    await context.close();
+  }
+  await cached.close();
+  server.close();
+  console.log('deploy: a script that arrives late still starts the game');
 }
 
 /**
@@ -781,7 +1090,7 @@ if (!DESKTOP) {
     ['iPhone 17 Pro Max', 440, 894, 0, 34],
     ['Android', 360, 800, 0, 0],
   ];
-  for (const locale of ['en', 'zh']) {
+  await Promise.all(['en', 'zh'].map(async (locale) => {
     for (const [name, width, height, top, bottom] of SHAPES) {
       const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
       const page = await context.newPage();
@@ -864,12 +1173,85 @@ if (!DESKTOP) {
       }
       await context.close();
     }
-  }
+  }));
   console.log(`intro: whole, and still under every pace, on ${SHAPES.length} phone shapes with their safe areas, both languages`);
 }
 
 /**
- * The game still starts with the network switched off.
+ * The surname field takes a Chinese keyboard, a phone on its side can reach
+ * every choice, and a language file that fails to arrive is said out loud.
+ *
+ * Three faults that shipped because every check typed Latin letters, held the
+ * phone upright and had a perfect connection.
+ */
+if (!DESKTOP) {
+  const problem = (message) => {
+    failed = true;
+    console.log(`  ✗ ${message}`);
+  };
+  const open = async (options, prepare) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 667 }, serviceWorkers: 'block', ...options });
+    await context.route(/supabase\.co/, (route) => route.abort());
+    if (prepare) await prepare(context);
+    const page = await context.newPage();
+    await page.goto(BASE, { waitUntil: 'load' });
+    return { context, page };
+  };
+  await Promise.all([
+    (async () => {
+      const { context, page } = await open({}, (c) => c.addInitScript(() => localStorage.setItem('fc:locale', 'zh')));
+      await page.getByText(START.zh).first().click();
+      const surname = page.locator('input').first();
+      await surname.focus();
+      const cdp = await context.newCDPSession(page);
+      for (const typed of ['w', 'wu']) {
+        await cdp.send('Input.imeSetComposition', { text: typed, selectionStart: typed.length, selectionEnd: typed.length });
+      }
+      await cdp.send('Input.insertText', { text: '吴' });
+      const got = await surname.inputValue();
+      if (got !== '吴') problem(`typing 吴 with a pinyin keyboard gives “${got}”`);
+      const number = page.locator('[data-shirt-number]');
+      await number.fill('');
+      await number.pressSequentially('7');
+      if ((await number.inputValue()) !== '7') problem(`clearing the shirt number and typing 7 gives ${await number.inputValue()}`);
+      await context.close();
+    })(),
+    ...[
+      [844, 390],
+      [667, 375],
+    ].map(async ([width, height]) => {
+      const { context, page } = await open({ viewport: { width, height } });
+      await page.getByText(START.en).first().click();
+      await page.getByText(CONFIRM.en).first().click();
+      const last = page.locator('[data-option-id]').last();
+      await last.waitFor({ timeout: 8000 });
+      await last.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      const box = await last.boundingBox();
+      if (!box || box.y < 0 || box.y + box.height > height + 1) problem(`${width}×${height}: the last choice cannot be reached`);
+      await context.close();
+    }),
+    ...['en', 'zh'].map(async (locale) => {
+      const { context, page } = await open({}, async (c) => {
+        await c.addInitScript((loc) => localStorage.setItem('fc:locale', loc), locale);
+        await c.route(`**/assets/${locale}-*.js`, (route) => route.abort());
+      });
+      const told = await page
+        .locator('[role=alert] button')
+        .first()
+        .waitFor({ timeout: 8000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!told) problem(`the ${locale} language file fails to load and the player is told nothing`);
+      if (locale === 'zh' && (await page.locator('.app-frame').count()) === 0) problem('the Chinese file fails to load and the game does not open in English');
+      await context.close();
+    }),
+  ]);
+  console.log('typing, landscape and a failed language file: checked');
+}
+
+/**
+ * The game still starts with the network switched off, in both languages.
  *
  * Its own context, at the end, because going offline inside a career would take
  * the rest of the run with it. Phone only: the service worker is one piece of
@@ -880,57 +1262,64 @@ if (!DESKTOP) {
  * rot silently — the failure mode of a broken service worker is a *first* visit
  * that works perfectly and a second one that shows the browser's error page,
  * which is the one thing nobody tests by hand.
+ *
+ * It waits for the game's own frame and the button that starts a career. It
+ * used to count the characters on the page, which the splash screen satisfies
+ * on its own, so it passed in Chinese while the game never opened.
  */
 if (!DESKTOP) {
-  const context = await browser.newContext({ viewport: { width: 375, height: 667 } });
-  const page = await context.newPage();
-  const offline = (message) => {
-    failed = true;
-    console.log(`  ✗ offline ${message}`);
-  };
-  try {
-    await page.goto(BASE, { waitUntil: 'load' });
-    // The worker registers on `load` and has to finish before the cache can
-    // answer anything. Bounded: a browser that never activates it is a
-    // failure, not a reason to hang.
-    const ready = await page
-      .waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!ready) {
-      offline('the service worker never took control of the page');
-    } else {
-      // Warm the shell the way a first visit does, then cut the wire.
-      await page.waitForTimeout(1500);
-      await context.setOffline(true);
-      /*
-       * The reload is caught, and that is the whole point of this block.
-       *
-       * When the worker does not serve the document — the exact failure this
-       * gate exists for — Playwright's `reload()` *rejects* with
-       * `net::ERR_INTERNET_DISCONNECTED`. Uncaught, that escapes to the top
-       * level: the browser is never closed, `process.exit` never runs, and the
-       * PASS/FAIL line never prints, so any earlier failure in the run loses
-       * its verdict and the report becomes a stack trace. CI still goes red,
-       * which is why this was invisible until an audit looked for it.
-       */
-      const reloaded = await page
-        .reload({ waitUntil: 'domcontentloaded' })
+  await Promise.all(['en', 'zh'].map(async (locale) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 667 } });
+    const page = await context.newPage();
+    const offline = (message) => {
+      failed = true;
+      console.log(`  ✗ offline ${locale} ${message}`);
+    };
+    try {
+      await page.goto(locale === 'zh' ? `${BASE}/zh/` : BASE, { waitUntil: 'load' });
+      // The worker registers on `load` and has to finish before the cache can
+      // answer anything. Bounded: a browser that never activates it is a
+      // failure, not a reason to hang.
+      const ready = await page
+        .waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 })
         .then(() => true)
         .catch(() => false);
-      const booted =
-        reloaded &&
-        (await page
-          .waitForFunction(() => document.body.innerText.trim().length > 40, null, { timeout: 15000 })
+      if (!ready) {
+        offline('the service worker never took control of the page');
+      } else {
+        await page.waitForTimeout(1000);
+        await context.setOffline(true);
+        /*
+         * The reload is caught, and that is the whole point of this block.
+         *
+         * When the worker does not serve the document — the exact failure this
+         * gate exists for — Playwright's `reload()` *rejects* with
+         * `net::ERR_INTERNET_DISCONNECTED`. Uncaught, that escapes to the top
+         * level: the browser is never closed, `process.exit` never runs, and the
+         * PASS/FAIL line never prints, so any earlier failure in the run loses
+         * its verdict and the report becomes a stack trace.
+         */
+        const reloaded = await page
+          .reload({ waitUntil: 'domcontentloaded' })
           .then(() => true)
-          .catch(() => false));
-      if (!booted) offline('the game did not start from cache with the network off');
-      else console.log('offline: the game starts with the network off');
+          .catch(() => false);
+        const booted =
+          reloaded &&
+          (await page
+            .locator('.app-frame')
+            .getByText(START[locale])
+            .first()
+            .waitFor({ timeout: 15000 })
+            .then(() => true)
+            .catch(() => false));
+        if (!booted) offline('the game did not start from cache with the network off');
+        else console.log(`offline: the game starts with the network off (${locale})`);
+      }
+    } finally {
+      await context.setOffline(false);
+      await context.close();
     }
-  } finally {
-    await context.setOffline(false);
-    await context.close();
-  }
+  }));
 }
 
 await browser.close();

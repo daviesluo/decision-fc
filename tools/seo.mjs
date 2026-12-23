@@ -2,10 +2,9 @@
 /**
  * Is the site findable?
  *
- * Every check here exists because it was once false. The game is a single-page
- * app on a worker that serves index.html for any unknown path, which produced a
- * specific and quiet kind of broken: `/robots.txt` answered 200 with HTML, so
- * did `/sitemap.xml`, and `<div id="root">` was empty — so a crawler that did
+ * Every check here exists because it was once false. The worker used to serve
+ * index.html for any unknown path, which produced a specific and quiet kind of
+ * broken: `/robots.txt` answered 200 with HTML, so did `/sitemap.xml`, and `<div id="root">` was empty — so a crawler that did
  * not run JavaScript saw a page with a title and no content at all. On a
  * brand-new domain with no inbound links, that is the difference between being
  * indexed and being invisible.
@@ -73,6 +72,9 @@ async function selfReferential(page, path) {
     canonical: document.querySelector('link[rel=canonical]')?.getAttribute('href') ?? '',
     ogUrl: document.querySelector('meta[property="og:url"]')?.getAttribute('content') ?? '',
     alternates: [...document.querySelectorAll('link[rel=alternate][hreflang]')].map((l) => l.getAttribute('href')),
+    pair: Object.fromEntries(
+      [...document.querySelectorAll('link[rel=alternate][hreflang]')].map((l) => [l.hreflang, l.getAttribute('href')]),
+    ),
   }));
   ok(head.canonical === sameUrl(path), `${path}: canonical points at itself, slash and all`, head.canonical);
   ok(head.ogUrl === sameUrl(path), `${path}: og:url agrees with the canonical`, head.ogUrl);
@@ -80,6 +82,16 @@ async function selfReferential(page, path) {
     head.alternates.every((href) => href === `${SITE}/` || href?.endsWith('/')),
     `${path}: no hreflang points at a redirect`,
     head.alternates.join(','),
+  );
+  // The language links have to describe *this* page. One content page was built
+  // with the other's addresses in it, so a search engine was told that the
+  // Chinese version of a guide was a different article.
+  const base = dir(path).replace(/^\/zh\//, '/');
+  const want = { en: SITE + base, 'zh-Hans': `${SITE}/zh${base}`, 'x-default': SITE + base };
+  ok(
+    Object.entries(want).every(([lang, href]) => head.pair[lang] === href),
+    `${path}: hreflang names this page in both languages`,
+    JSON.stringify(head.pair),
   );
 }
 
@@ -101,10 +113,20 @@ for (const [path, type] of [
   await page.close();
 }
 
+console.log('\n  WHAT A CRAWLER MAY READ');
+{
+  const robots = await fetch(`${BASE}/robots.txt`).then((r) => r.text());
+  ok(!/^\s*Disallow:\s*\//m.test(robots), 'robots.txt keeps nothing back: a page is rendered with its scripts and styles');
+  const missing = await fetch(`${BASE}/404.html`).then((r) => r.text());
+  ok(missing.includes('noindex') && missing.includes('这个地址没有内容'), 'the not-found page exists, in both languages');
+}
+
 console.log('\n  THE CONTENT PAGES');
 for (const [path, lang, must] of [
   ['/football-career-games', 'en', 'Football Manager'],
   ['/zh/football-career-games', 'zh-Hans', '足球经理'],
+  ['/free-football-games-browser', 'en', 'management sims'],
+  ['/zh/free-football-games-browser', 'zh-Hans', '经营模拟'],
 ]) {
   const page = await browser.newPage({ viewport: { width: 375, height: 667 } });
   // Deliberately with JavaScript off: these are documents, and they must not
@@ -115,6 +137,10 @@ for (const [path, lang, must] of [
   ok(response?.status() === 200, `${path} exists`, String(response?.status()));
   ok(text.length > 1200, `${path}: has real content`, `${text.length} chars`);
   ok(text.includes(must), `${path}: names the games people are searching for`);
+  // The word, on a page, is a field the builder could not find.
+  ok(!/\bundefined\b|\[object |\bNaN\b/.test(text), `${path}: no missing field printed as text`);
+  const other = path.startsWith('/zh/') ? dir(path.slice(3)) : `/zh${dir(path)}`;
+  ok((await page.locator(`footer a[href="${other}"]`).count()) === 1, `${path}: the language link opens its own twin`, other);
   ok((await page.locator('h1').count()) === 1, `${path}: exactly one h1`);
   ok((await page.getAttribute('html', 'lang')) === lang, `${path}: lang is ${lang}`);
   const faq = await page.evaluate(() => {

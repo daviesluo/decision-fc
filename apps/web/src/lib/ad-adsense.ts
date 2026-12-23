@@ -15,13 +15,18 @@
  *    It is a separate opt-in from ordinary AdSense and it is the part that
  *    unlocks `adBreak`.
  *
- * That is the whole list, and the second point is the only one left. There is
- * deliberately **no build-time step**, because there used to be one and it is
- * why this file earned nothing for the first six weeks of the deployment: the
- * publisher id came from `VITE_ADSENSE_CLIENT`, no workflow ever set it, so
- * `hasAdNetwork()` was false in every build that has ever shipped, `adBreak`
- * was never defined, and the house creative played every single time. Nobody
- * noticed, because the fallback is silent by design.
+ * That is the whole list. There is deliberately **no build-time step**, because
+ * there used to be one and nothing ever set it.
+ *
+ * ## `adBreak` is ours to define
+ *
+ * Google's script does not define `adBreak`. It reads calls off the
+ * `adsbygoogle` queue, and the page supplies the two one-line functions that put
+ * them there. `index.html` does, in the same hostname check that loads the
+ * script. This file waited for the function to appear for months, so no replay
+ * ever asked Google for an ad, and nothing said so because the fallback is
+ * silent by design. `verify:ui` now plays a replay on the live hostname against
+ * a stand-in for the script and fails if the request never reaches the queue.
  *
  * So the id is a constant here. It is not a secret — it is already in
  * `index.html`, in `/ads.txt`, and in the ad tag every visitor downloads — and
@@ -31,8 +36,7 @@
  * What replaces the variable as the off switch is the **hostname**: the ad
  * script may only load on the live domain (serving it from anywhere else is a
  * policy violation), so off-domain — localhost, a branch preview, the itch.io
- * iframe — `hasAdNetwork()` is false and the house creative in `AdOverlay`
- * plays instead. Nothing breaks, nobody is blocked, and the ladder still runs.
+ * iframe — `hasAdNetwork()` is false and a replay starts at once.
  *
  * ## Mainland China
  *
@@ -62,11 +66,11 @@ const CLIENT: string =
  * equal. Serving AdSense from a host outside the account is a policy
  * violation, and this check is what makes publishing the itch.io build safe.
  *
- * **`www` is on the list although it does not exist**, and that is the point.
- * There is no `www.decisionfc.com` record today — it does not resolve — but it
- * is one line in a Cloudflare dashboard away, and the day somebody adds it the
- * exact-match version of this check would have turned the ads off on that host
- * and said nothing. The list is deliberately two names and not a suffix test: a
+ * **`www` is on the list although no page is served there**, and that is the
+ * point. Since 2026-12-23 Cloudflare redirects `www.decisionfc.com` to the apex,
+ * but the redirect is one switch in a dashboard, and the day somebody turns it
+ * off the exact-match version of this check would have turned the ads off on
+ * that host and said nothing. The list is deliberately two names and not a suffix test: a
  * future `staging.decisionfc.com` or a preview subdomain must *not* serve ads,
  * and `*.decisionfc.com` would hand them one.
  */
@@ -77,7 +81,7 @@ function onAdHost(): boolean {
 }
 
 /**
- * The Ad Placement API, as injected by the AdSense tag.
+ * The Ad Placement API, as `index.html` defines it over the AdSense queue.
  *
  * `adBreak` takes a placement and calls back through it. `beforeReward` hands
  * back a `showAdFn` you must call to actually start the video — the two-step
@@ -149,10 +153,8 @@ export function installAdSense(): void {
  * Whether a real network can serve here.
  *
  * Both halves matter: a publisher id (always, now) and the live hostname (only
- * in production). Used by the overlay to decide whether to keep its own
- * countdown visible — with a network, the video owns the screen and our timer
- * would be a second clock disagreeing with the first — and by `main.tsx` to
- * decide whether to select this provider at all.
+ * in production). Used by `main.tsx` to decide whether to select this provider
+ * at all.
  */
 export function hasAdNetwork(): boolean {
   return Boolean(CLIENT) && onAdHost();
@@ -161,7 +163,7 @@ export function hasAdNetwork(): boolean {
 export const adSenseProvider: AdProvider = {
   id: 'adsense-h5',
 
-  show(plan: AdPlan): Promise<void> {
+  show(plan: AdPlan, onStart: () => void): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!hasAdNetwork() || typeof window.adBreak !== 'function') {
         reject(new Error('no ad network'));
@@ -185,7 +187,10 @@ export const adSenseProvider: AdProvider = {
           // the fifth replay of a session is a different inventory question
           // from the first.
           name: `replay-${plan.replayIndex}`,
-          beforeReward: (showAdFn) => showAdFn(),
+          beforeReward: (showAdFn) => {
+            onStart();
+            showAdFn();
+          },
           adViewed: () => done(true),
           adDismissed: () => done(true),
           adBreakDone: (info) => {

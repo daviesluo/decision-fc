@@ -3,13 +3,14 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { setAdProvider } from './lib/ads';
 import { adSenseProvider, hasAdNetwork, installAdSense } from './lib/ad-adsense';
+import { installUnsent } from './lib/leaderboard';
 import './styles/app.css';
 
 // The ad tag loads once, at boot, so the first rewarded slot of a session does
 // not pay for the script download. Off the live domain — localhost, a branch
 // preview, the itch.io iframe — `hasAdNetwork()` is false, both calls are
-// skipped, and the house creative plays instead: nobody is blocked from
-// replaying and no ad script is fetched from a host outside the account.
+// skipped and a replay starts at once: there is nothing to show, and no ad
+// script is fetched from a host outside the account.
 if (hasAdNetwork()) {
   installAdSense();
   setAdProvider(adSenseProvider);
@@ -34,6 +35,8 @@ if (import.meta.env.PROD && !__ITCH__ && 'serviceWorker' in navigator) {
     void navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
+
+installUnsent();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

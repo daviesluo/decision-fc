@@ -1,8 +1,8 @@
 {
   "slug": "free-football-games-browser",
   "lang": "en",
-  "title": "Free football games you can play in the browser — no download, no account",
-  "description": "What is actually worth playing in a browser tab: football manager sims, career games, clicker football and prediction games — what each one wants from you, and which fits five spare minutes.",
+  "title": "Free football games to play in your browser, no download",
+  "description": "Which free football games are worth a browser tab: management sims, career games, clickers and prediction games, what each asks of you and which fits five minutes.",
   "h1": "Free football games in the browser, sorted by what they ask of you",
   "intro": [
     "Searching for a free football game to play in a browser turns up two kinds of result: enormous management sims that want a weekend, and reskinned clickers that want nothing at all and give nothing back. The useful question is not which is best — it is how much of your attention the game is asking for, and whether it gives you something in return.",
@@ -13,47 +13,47 @@
   "comparison": [
     {
       "name": "Browser management sims",
-      "us": "You run a club: transfers, tactics, training, contracts, board expectations. Depth is the point, and a season is measured in hours.",
-      "them": "Worth it when you want the whole job. Wrong when you have a bus ride — most of them cannot be meaningfully picked up and put down."
+      "what": "You run a club: transfers, tactics, training, contracts, board expectations. Depth is the point, and a season is measured in hours.",
+      "who": "Worth it when you want the whole job. Wrong when you have a bus ride — most of them cannot be meaningfully picked up and put down."
     },
     {
       "name": "Player-career games",
-      "us": "You are one footballer instead of the manager. Decisions rather than line-ups: which academy, whether to take the loan, the move that makes you or the one that pays you.",
-      "them": "Short, personal, and closer to a story than a spreadsheet. The category Decision FC is in."
+      "what": "You are one footballer instead of the manager. Decisions rather than line-ups: which academy, whether to take the loan, the move that makes you or the one that pays you.",
+      "who": "Short, personal, and closer to a story than a spreadsheet. The category Decision FC is in."
     },
     {
       "name": "Football clickers and idle games",
-      "us": "Numbers go up while you watch. Genuinely relaxing for ten minutes, and there is no real decision in them.",
-      "them": "Pick one if you want something to leave running. Do not expect it to feel like football."
+      "what": "Numbers go up while you watch. Genuinely relaxing for ten minutes, and there is no real decision in them.",
+      "who": "Pick one if you want something to leave running. Do not expect it to feel like football."
     },
     {
       "name": "Prediction and fantasy",
-      "us": "You forecast real fixtures and score points on what actually happened. Free, social, and tied to the real calendar.",
-      "them": "Excellent in season, dead in June. It is a companion to watching football rather than a substitute for it."
+      "what": "You forecast real fixtures and score points on what actually happened. Free, social, and tied to the real calendar.",
+      "who": "Excellent in season, dead in June. It is a companion to watching football rather than a substitute for it."
     },
     {
       "name": "Arcade and penalty games",
-      "us": "Reflexes, one screen, thirty seconds. Free-kick trainers, penalty shootouts, header games.",
-      "them": "The right answer when you want your hands busy and your brain off."
+      "what": "Reflexes, one screen, thirty seconds. Free-kick trainers, penalty shootouts, header games.",
+      "who": "The right answer when you want your hands busy and your brain off."
     }
   ],
   "sectionsTitle": "What to check before you spend an evening on one",
   "sections": [
     {
-      "title": "Does it save without an account?",
-      "body": "Browser games that store progress locally lose it when you clear your browser or switch device. Ones that require an account cost you an email and a password before you know whether you like it. The best compromise is a game short enough that losing a run does not matter."
+      "h": "Does it save without an account?",
+      "p": "Browser games that store progress locally lose it when you clear your browser or switch device. Ones that require an account cost you an email and a password before you know whether you like it. The best compromise is a game short enough that losing a run does not matter."
     },
     {
-      "title": "Where are the adverts?",
-      "body": "A free browser game is paid for somehow. The honest version puts the advert at a break you chose — between runs, or in exchange for something — and never in the middle of what you are doing. A game that interrupts a match or a transfer to show you a video has told you what it thinks of your time."
+      "h": "Where are the adverts?",
+      "p": "A free browser game is paid for somehow. The honest version puts the advert at a break you chose — between runs, or in exchange for something — and never in the middle of what you are doing. A game that interrupts a match or a transfer to show you a video has told you what it thinks of your time."
     },
     {
-      "title": "Is it actually a decision?",
-      "body": "The quickest test of a management or career game: can you tell, before you click, why one option might be better than the other? If both branches read the same, or one is obviously right every time, you are not playing a game, you are pressing a button until it ends."
+      "h": "Is it actually a decision?",
+      "p": "The quickest test of a management or career game: can you tell, before you click, why one option might be better than the other? If both branches read the same, or one is obviously right every time, you are not playing a game, you are pressing a button until it ends."
     },
     {
-      "title": "Does it work on a phone?",
-      "body": "Most browser football games are desktop layouts that technically load on a phone. If you have to pinch and scroll to read a table, it was not built for the device you are holding, and it will be miserable on a commute."
+      "h": "Does it work on a phone?",
+      "p": "Most browser football games are desktop layouts that technically load on a phone. If you have to pinch and scroll to read a table, it was not built for the device you are holding, and it will be miserable on a commute."
     }
   ],
   "faqTitle": "Questions people ask",

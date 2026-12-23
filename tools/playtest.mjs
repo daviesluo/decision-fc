@@ -87,7 +87,8 @@ const UI = {
     start: 'Start career',
     confirm: 'Sign your first forms',
     daily: 'Daily challenge',
-    dailyStart: "Today's career",
+    dailyStart: "Play today's challenge",
+    dailyAgain: 'Play it again as practice',
     viewSummary: 'View summary',
     replay: 'Play again',
     paces: { quick: 'Quick', standard: 'Standard', deep: 'Deep' },
@@ -100,7 +101,8 @@ const UI = {
     start: '开启生涯',
     confirm: '签下第一份合同',
     daily: '每日挑战',
-    dailyStart: '今天的生涯',
+    dailyStart: '开始今天的挑战',
+    dailyAgain: '再踢一次（练习）',
     viewSummary: '查看总结',
     replay: '再来一次',
     paces: { quick: '快速', standard: '标准', deep: '沉浸' },
@@ -326,12 +328,16 @@ async function playOne(page, combo, index) {
     });
 
   // Through the front door the mode asks for: pace picker for the three paces,
-  // the daily sheet for the daily. The daily row's *hint* also says "Today's
-  // career" before the first play, so the sheet's button is found by exact
+  // the daily sheet for the daily. The daily row's *hint* says the same
+  // words before the first play, so the sheet's button is found by exact
   // accessible name, which the row (title + hint concatenated) never has.
   if (mode === 'daily') {
     await page.getByText(ui.daily, { exact: true }).first().click();
-    await page.getByRole('button', { name: ui.dailyStart, exact: true }).click({ timeout: 10000 });
+    // Every career after the day's first is practice, and its button says so.
+    await page
+      .getByRole('button', { name: ui.dailyStart, exact: true })
+      .or(page.getByRole('button', { name: ui.dailyAgain, exact: true }))
+      .click({ timeout: 10000 });
   } else {
     await page.getByText(ui.paces[mode], { exact: true }).first().click();
     await page.getByText(ui.start, { exact: false }).first().click();
@@ -340,7 +346,7 @@ async function playOne(page, combo, index) {
   // Identity: a different footballer every career, not the same one a hundred
   // times. Cycled off the career index rather than drawn, so a hundred careers
   // cover the positions, names and passports evenly and the sweep reproduces.
-  await page.locator('input:not([type="number"])').first().fill(NAMES[index % NAMES.length]);
+  await page.locator('input:not([data-shirt-number])').first().fill(NAMES[index % NAMES.length]);
   const position = profile === 'gk' ? ui.gk : ui.positions[index % ui.positions.length];
   await page.getByText(position, { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
   const country = ui.countries[index % ui.countries.length];
@@ -364,12 +370,12 @@ async function playOne(page, combo, index) {
     // read it on the way past.
     for (let guard = 0; guard < 4; guard += 1) {
       const overlay = await page.evaluate(() => {
-        const el = document.querySelector('[aria-label="dismiss"]');
+        const el = document.querySelector('[data-moment]');
         return el ? (el.textContent ?? '').replace(/\s+/g, ' ').trim() : null;
       });
       if (overlay === null) break;
       if (overlay) celebrations.push(overlay);
-      await page.locator('[aria-label="dismiss"]').first().click({ timeout: 5000 }).catch(() => {});
+      await page.locator('[data-moment-dismiss]').first().click({ timeout: 5000 }).catch(() => {});
     }
 
     const options = page.locator('[data-option-id]');
@@ -382,9 +388,10 @@ async function playOne(page, combo, index) {
       // Text cut off by its own box, anywhere on the screen — the deliberate
       // `truncate` classes included, because an ellipsis the player can see is
       // a finding whether or not the stylesheet meant it.
+      // Not the one-pixel boxes: that is text for a screen reader.
       const clipped = [];
       for (const el of document.body.querySelectorAll('*')) {
-        if (el.children.length === 0 && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2) {
+        if (el.children.length === 0 && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 2) {
           const t = text(el);
           // Name the element as well as the words: "Chelsea" clips in three
           // different places, and the fix for each is different.
@@ -411,14 +418,21 @@ async function playOne(page, combo, index) {
     // The slot walks with the career index as well as the card number, so two
     // careers on the same seed — every daily — still take different routes.
     const slot = (n + index) % card.options.length;
-    await page
-      .waitForFunction(
-        () => [...document.querySelectorAll('[data-option-id]')].every((b) => !b.disabled),
-        null,
-        { timeout: 25000 },
-      )
-      .catch(() => {});
+    // A card takes no answer for its first half second, nor while a celebration
+    // covers it, and a celebration can land after the look at the top of this
+    // loop. Close it as a player would, then wait for the card.
+    for (const end = Date.now() + 25000; Date.now() < end; ) {
+      const moment = page.locator('[data-moment-dismiss]').first();
+      if ((await moment.count()) > 0) await moment.click({ timeout: 5000 }).catch(() => {});
+      const open = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-option-id]')].every((b) => !b.disabled),
+      );
+      if (open) break;
+      await page.waitForTimeout(60);
+    }
     await options.nth(slot).click({ timeout: 25000 });
+    // The one answer that ends the career is asked twice.
+    if (card.options[slot]?.id === 'retire:now') await options.nth(slot).click({ timeout: 5000 }).catch(() => {});
     await page
       .waitForFunction(
         (prev) => {
@@ -479,6 +493,14 @@ async function playOne(page, combo, index) {
     });
     if (overflow) note('scrolls', where, `card ${n}: ${card.title}`);
   }
+
+  // The last card's result, and the button on to the summary under it.
+  await page.locator('[data-moment-dismiss]').first().click({ timeout: 500 }).catch(() => {});
+  await page
+    .locator('[data-finish]')
+    .click({ timeout: 8000 })
+    // A career he chose to end goes straight there.
+    .catch(async () => (await page.evaluate(() => window.__fcState?.lastResult === null)) || note('lifecycle', where, 'no way on to the summary after the last card'));
 
   if (cards.length < 8) note('short', where, `career #${index} ended after ${cards.length} cards`);
   for (const e of errors) note('console', where, e);

@@ -191,6 +191,49 @@ game in exactly that place.
     free lunches or as pure risk. If you add a field, add its line.
   - `pnpm test` fails on any i18n leaf no screen can ask for. Forty-two of them
     had accumulated. Delete copy when you delete the screen it was written for.
+- **What a card prints is what happens, to the point.** A rating is moved by
+  `applyAbility` and never by adding to attributes, because the rating formula
+  rounds. Ability promised for later goes through `deferredOverall`. A line about
+  a role comes from `seasonRole`, the same function the season reads, so a role he
+  already has is never offered as a prize. A new position is chosen when the card
+  is built, named on it and priced on it. `cards.test.ts` holds all of this over
+  240 careers, and asks of every numeric field on `Effect` whether it changes
+  anything; that list is typed, so a new field is asked too.
+- **A gamble sets ability for good against ability for good, and the option
+  beside it gives something small and certain.** A point of ability is worth
+  about 150 legacy and a lost rung about 25, so a bad branch that costs only a
+  rung costs nothing. The rule and the measured prices are above `EVENTS` in
+  `events.ts` and in `tools/deck.ts`. `pnpm skill --assert` plays always-gamble
+  against always-safe and fails beyond 10% either way.
+- **Growth keeps its remainder** (`DevelopmentCycle.carry`). Round a season's
+  gain without carrying the rest and every multiplier between 0.8 and 1.2 stops
+  doing anything, which is what it did for four months.
+- **Every position starts from the same rating** (`startingAttributes`). The
+  weights decide the shape and never the level.
+- **Months on cards run forwards.** An event lists the months it can happen in;
+  a season's second card is always later than its first, and an event with no
+  month left is not dealt.
+- **A card that moves him needs a club to move him to.** Its condition checks
+  `joinTargets`, or the option is dealt with no destination and does nothing. The
+  option names the club.
+- **The role on the header, the role on the card and the role of the season are
+  one function** (`seasonRole`, through `currentRole`). A role promised on a
+  contract holds for the season it was signed (`Contract.promisedSeason`), a
+  renewal included.
+- **A running deal is never a forced pay cut.** A renewal below his wage while
+  years remain comes off the card and staying on the current terms takes its
+  place, except in the last year, where running it down is already there.
+- **An answer that signs nothing changes no terms.** Staying without an offer and
+  running a deal down leave the wage and the years as they were. The option says
+  "Nothing changes" (`effects.none`) when that is all it does, and never when it
+  is not. Staying once wrote a fresh four-year contract without a word.
+- **A signing bonus that is printed is paid, and it is never above half a year's
+  wage for each year signed.** The offer on the way back from a loan printed one
+  and paid nothing.
+- **A result line says what happened that week, not how the season went.** It is
+  read before the season is played, so it cannot know the starts, the goals or
+  the table. `content.test.ts` refuses a month in one; the rest is on whoever
+  writes it. The line after the season (`seasonNote`) is where the year is told.
 - **Money on a card is written in weeks of wage** (`cashWeeks`), not euros. A
   flat figure is a fortune at seventeen and invisible at thirty. Resolution
   happens in `resolveEffect`, alongside the pace weighting, so the number shown
@@ -246,13 +289,16 @@ game in exactly that place.
   Do not re-introduce repeats.
 - **One screen.** The web UI never scrolls the document at 375×667. Any
   change to screens must re-run the Playwright check (§3.5) in BOTH
-  languages and keep `maxOverflowX/Y` at 0. Top is identity, the middle is
+  languages and keep `maxOverflowX/Y` at 0. A window too short for one screen,
+  which is a phone on its side or a 320-wide one set to larger text, is the one
+  exception: the `short` variant in `app.css` lets the panel scroll there,
+  because the alternative was a choice nobody could reach. Top is identity, the middle is
   what happened, the bottom is the decision under the thumb; anything that does
   not fit goes in a bottom sheet. On a wide window the game sits in a 420×780
   frame (`.app-frame`, whose `transform` keeps every `fixed` overlay inside the
   game rather than over the whole browser), and **from 1040px the career screen
   — and only that screen — becomes two columns** (decision left, career record
-  right) in a frame widened to 760. `pnpm verify:ui` and `pnpm verify:desktop`
+  right) in a frame widened to 880 and shortened to 660. `pnpm verify:ui` and `pnpm verify:desktop`
   both have to pass (§3.5, §3.6).
 - **League scope.** Core market: England, Spain, Italy,
   Germany and France tiers 1–2, and Portugal, the Netherlands and Belgium tier 1.
@@ -294,10 +340,11 @@ game in exactly that place.
   ability, cash, the wage the contract carries — against the rate that pace
   serves cards at, using `PACE_EFFECT_SCALE`. Season-bound consequences are
   never scaled: `modifiers` reset every season, so they cannot compound.
+  `PACE_GROWTH` closes the rest from the other side, a few per cent of ordinary
+  development, and the two are tuned together.
   **The scales are not the reciprocals of `PACE_DECISIONS`** — every event
-  fires at most once, so a career sees ~6.6 / 18.7 / 26.8 event cards, not
-  0.34 / 1 / 3 per season. Assuming otherwise made immersive the *hardest*
-  pace. Re-measure with `npx tsx tools/pace.ts --runs=2500` after any deck
+  fires at most once, so a career sees about 11 / 21 / 36 event cards.
+  Assuming otherwise made the longest pace the *hardest* one. Re-measure with `npx tsx tools/pace.ts --runs=2500` after any deck
   change; `engine.test.ts` → "every pace is the same difficulty" is the guard.
 - **Last season decides which way the ladder points; ability caps how far down
   it can reach.** A player who starred is offered *bigger* clubs; one who sat on
@@ -459,6 +506,14 @@ game in exactly that place.
   fault the seeding replaced. And `bg_ranks` counts only `created_at <= now()`:
   that clause is what makes the daily board climb from midnight. Removing it
   puts every future-dated row on the board at once.
+- **Nobody may be told to keep a "not found".** A path rule in
+  `apps/web/public/_headers` is applied to a 404 as well as to the file, and for a
+  few seconds after a deploy an edge can serve the new page and not yet the
+  script it names. With `immutable` on `/assets/*` a browser that asked in that
+  moment kept the 404 for a year and the game did not start on it again
+  (2026-12-22). So `/assets/*` and `/fonts/*` have no rule, the splash in
+  `index.html` asks again past the cache and restarts the page, `verify:live`
+  fails when a missing script may be kept and `verify:ui` plays that moment.
 - **The database accepts every career the engine can produce.** Renaming an
   engine value that is stored — a pace, a position, an ending — needs a file in
   `packages/backend/sql/` that changes the column's check in the same commit.
@@ -488,6 +543,22 @@ game in exactly that place.
   Chrome's `pretty` gives up on those. `verify-ui.mjs` fails on any stranded
   character on any screen it visits — do not weaken the check to get green;
   fix the wrap.
+- **Six type sizes, and nothing under ten pixels** (since 2026-12-22):
+  `text-micro` to `text-hero`, defined in `app.css`. Where a word does not fit at
+  one of them, the word or the layout changes. Text that is read is white at 55%
+  or more; only chevrons, dots and placeholders go fainter. A field somebody
+  types in is 16px, because an iPhone zooms the page in on anything smaller.
+  `verify-ui.mjs` measures every text on every screen it visits and also asks
+  the browser which font it drew, because the files that shipped for months
+  held no plain letters and nothing said so. Dashes, ellipses and curly quotes
+  live in families of their own (`BarlowCondPunct`, `BarlowTextPunct`) that the
+  Chinese font stacks leave out, because Chinese draws them full width.
+- **A sheet is a dialog, and Back closes it.** `Sheet` in `ui.tsx` moves the
+  focus in, keeps it there and gives it back, and adds one history entry while
+  it is open. Do not build another overlay beside it.
+- **An answer is saved on the tap, before the reveal** (`settle` in `game.ts`).
+  Anything that delays showing a result must not delay writing it down, or a
+  reload during the reveal is a second go at the same gamble.
 - **Nothing may sit under an iPhone's status bar, and the status-bar style
   stays `black`.** `black-translucent` + `viewport-fit=cover` is broken on iOS
   26 (WebKit bug 301108): the window comes out one status bar short. Every
@@ -525,9 +596,11 @@ game in exactly that place.
 | `packages/engine/src/career/ending.ts` | Retirement roll and the transition to the summary |
 | `tools/balance.ts` | 20k-career sweep; acceptance numbers in `docs/design.md` |
 | `tools/pace.ts` | Paired-seed probe: is a pace a length or a difficulty setting? |
-| `tools/edge-smoke.ts` | Submits a real career to the live function and checks the replay |
+| `tools/edge-smoke.ts` | Submits a real career to the live function and checks the replay; runs after a deploy and daily |
+| `tools/feedback-smoke.ts` | Asks the live feedback function a question it must refuse, so it proves the function is there and stores nothing |
 | `tools/verify-bundle.ts` | Replays four careers through a built bundle before it is deployed |
-| `tools/skill.ts` | Same seeds, five ways of playing — separates luck from choice |
+| `tools/skill.ts` | Same seeds, five ways of playing — separates luck from choice, and plays always-gamble against always-safe |
+| `packages/engine/src/career/cards.test.ts` | Every printed line held to the number that then changes |
 | `tools/seo.mjs` | Is the site findable? Run against a built preview — see docs/seo.md |
 | `tools/itch-assets.mjs` | The itch.io cover + iPhone screenshots, and the proof the zip runs from a nested path — see docs/itch-io.md |
 | `apps/web/scripts/build-itch.mjs` | Strips the site's head off the itch build and zips it |
@@ -625,6 +698,10 @@ job is idempotent and a rollback finds its bundle already in the bucket. The
 pin reaches the function as the `BUNDLE_URL` / `BUNDLE_SHA256` secrets; the
 literals in `index.deployed.ts` are only the hand-deploy fallback.
 
+The command-line tools are pinned: `SUPABASE_CLI` in `deploy-edge.yml`,
+`WRANGLER` in `deploy-cloudflare.yml` and `preview.yml`. They run with production
+secrets, so a new version is taken on purpose and never on the day it comes out.
+
 Check it worked: the Actions run is green, and its summary shows the bundle
 name and hash. To force one without a code change, run the workflow from the
 Actions tab.
@@ -672,7 +749,10 @@ on a lone character or word (on every screen, and in every reference sheet it
 opens), or a career that ends after fewer than 15 cards (which means the
 harness lost the flow, not that the career was short). It then loads the intro
 on seven phone shapes with their real safe areas and fails if the title block
-is not whole. If you rename a button's copy or the
+is not whole. After that it plays a replay on the live address against a stand-in
+for the ad network, types a name with a pinyin keyboard, turns the phone on its
+side, breaks a language file on purpose and starts the game with the network
+off. If you rename a button's copy or the
 `data-option-id` attribute, fix `tools/verify-ui.mjs` in the same commit — a
 harness that silently clicks nothing reports a clean run over a career it never
 played.
@@ -686,7 +766,7 @@ SHOTS=/tmp pnpm verify:desktop     # must print PASS
 Same career, same assertions, at 1440×900, 1920×1080 and 1280×720 in both
 languages, plus the checks that only mean anything with a mouse: the game panel
 is centred and height-capped rather than stretched down a 1080px window, the
-rewarded ad is a panel and not the whole screen, and the sheets dock to the
+screen under a rewarded ad stays inside the frame, and the sheets dock to the
 panel rather than to the bottom of the browser. Run it alongside the phone pass
 — a change that fixes one and breaks the other is the normal failure here.
 

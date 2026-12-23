@@ -44,7 +44,7 @@
     },
     {
       "h": "You have to get into the side",
-      "p": "Squad status runs from fringe player to the side being built around you, and it is decided by your ability against that club's standard — never by luck. The game shows you exactly how many rating points you are from the next rung, so \"am I good enough for them?\" is a question you can answer rather than gamble on."
+      "p": "Squad status runs from fringe player to the side being built around you, and it is decided by your ability against that club's standard — never by luck. Your rating is on the screen all career long and every offer names the role it promises, so \"am I good enough for them?\" is a question you can weigh up rather than gamble on."
     },
     {
       "h": "The loan is where a career is made",
@@ -67,11 +67,11 @@
     },
     {
       "q": "How long is a career?",
-      "a": "About five minutes for twenty seasons, on the standard pace. There is a faster pace that deals fewer decisions and a deeper one that deals more; all three are balanced to produce the same quality of career, so pace is length rather than difficulty."
+      "a": "About six minutes for twenty seasons at the standard pace. The quick pace deals fewer decisions and takes about four, the deep one deals more and takes about eleven; all three are balanced to produce the same quality of career, so pace is length rather than difficulty."
     },
     {
       "q": "Is it just luck?",
-      "a": "No, and this is measured rather than asserted. Playing well returns a median career score of 1991 against 1758 for playing badly and 1585 for playing at random, and wins on 70% of identical starting positions. Roughly 30% of the outcome is inside your control — which for a game about a career that also contains injuries, form and relegation is the balance it is aiming for."
+      "a": "No, and this is measured rather than asserted. Playing well returns a median career score of 1767 against 1537 for playing at random and 1466 for never taking a step up, and beats random play on 60% of identical starting positions. Roughly 30% of the outcome is inside your control — which for a game about a career that also contains injuries, form and relegation is the balance it is aiming for."
     },
     {
       "q": "Are the clubs real?",

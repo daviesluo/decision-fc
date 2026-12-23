@@ -260,7 +260,9 @@ const RUNS = [
  * only thing being chosen is which of them to show.
  */
 const GOOD = { peak: 86, trophies: 5, elite: 4 };
-const ATTEMPTS = 8;
+// `--attempts=3` in several processes finds a good career sooner than one
+// process playing all eight in turn; the takes folder keeps every one of them.
+const ATTEMPTS = Number(process.argv.find((arg) => arg.startsWith('--attempts='))?.slice('--attempts='.length) ?? 8);
 
 /**
  * The giants, read off the world rather than typed out: every club at 85
@@ -317,8 +319,8 @@ function jobsFor(run) {
 }
 
 async function fillIdentity(page, who) {
-  await page.locator('input:not([type="number"])').first().fill(who.name);
-  await page.locator('input[type="number"]').first().fill(String(who.number));
+  await page.locator('input:not([data-shirt-number])').first().fill(who.name);
+  await page.locator('[data-shirt-number]').fill(String(who.number));
   await page.click(`[data-foot="${who.foot}"]`);
   await page.click(`[data-position="${who.position}"]`);
   await page.click(`[data-archetype="${who.archetype}"]`);
@@ -370,30 +372,12 @@ for (const run of RUNS) {
       page.on('response', (r) => r.status() >= 400 && missing.add(`${r.status()} ${r.url()}`));
 
       // Never the live board: these are throwaway careers and they are not ranked
-      // against real players. Stubbed rather than blocked so the summary screen
-      // still renders its real ranked state rather than the offline fallback.
-      //
-      // In the real response's shape — `verified` and `boards` — which this stub
-      // did not have: it answered with the three boards at the top level, the
-      // client read that as a failure, and every summary screenshot showed the
-      // offline estimate instead of a rank. The numbers are the order of the
-      // real board (just under two thousand careers) rather than a hundred
-      // thousand nobody has, and the ranks are where a career good enough to be
-      // photographed actually lands on it.
+      // against real players. The answer is "not accepted", so the summary shows
+      // the game's own estimate for the score on the screen, marked as one. Until
+      // 2026-12-23 this returned three made-up ranks, and every picture claimed
+      // the same "Top 2.14%" whatever the career had scored.
       await page.route('**/functions/v1/career-submit', (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            verified: true,
-            boards: {
-              legacy: { rank: 41, total: 1912, percent: 2.14 },
-              wealth: { rank: 63, total: 1912, percent: 3.3 },
-              value: { rank: 52, total: 1912, percent: 2.72 },
-              sameWorld: { rank: 1, total: 1, percent: 100 },
-            },
-          }),
-        }),
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ verified: false }) }),
       );
       await page.addInitScript((loc) => {
         localStorage.setItem('fc:locale', loc);
@@ -466,7 +450,8 @@ for (const run of RUNS) {
             // the box grew to that ancestor's floor and pushed the England row
             // half out of the picture on both summaries of the 2026-09-23 batch.
             for (let sib = box.nextElementSibling; sib; sib = sib.nextElementSibling) {
-              foot -= sib.getBoundingClientRect().height;
+              const gap = getComputedStyle(sib);
+              foot -= sib.getBoundingClientRect().height + parseFloat(gap.marginTop) + parseFloat(gap.marginBottom);
             }
 
             // Whole rows only, counted rather than measured after the fact: the
@@ -529,7 +514,7 @@ for (const run of RUNS) {
       const settled = async () => {
         let clear = 0;
         for (let wait = 0; wait < 80 && clear < 10; wait += 1) {
-          clear = (await page.locator('[data-celebration]').count()) === 0 ? clear + 1 : 0;
+          clear = (await page.locator('[data-moment]').count()) === 0 ? clear + 1 : 0;
           await page.waitForTimeout(150);
         }
         return clear >= 10;
@@ -659,7 +644,7 @@ for (const run of RUNS) {
         const count = await options.count();
         if (count === 0) break;
         const seasons = await seasonsPlayed();
-        const celebrating = (await page.locator('[data-celebration]').count()) > 0;
+        const celebrating = (await page.locator('[data-moment]').count()) > 0;
 
         // Two crests at least: a transfer window, not an event card that happens
         // to carry one club — which is what the Chinese shot caught once, a
@@ -702,7 +687,11 @@ for (const run of RUNS) {
         if (frames.every((frame) => taken.has(frame))) break;
 
         const before = await page.getAttribute('[data-decision]', 'data-decision');
-        await options.nth(card % count).click();
+        // Not the button that ends the career: it is asked twice, so one tap on
+        // it leaves the same card up.
+        const ids = await options.evaluateAll((els) => els.map((el) => el.dataset.optionId));
+        const pick = ids[card % count] === 'retire:now' ? 0 : card % count;
+        await options.nth(pick).click();
         await page
           .waitForFunction(
             (prev) => {
@@ -713,7 +702,10 @@ for (const run of RUNS) {
             { timeout: 8000 },
           )
           .catch(() => {});
-        await page.waitForTimeout(120);
+        // Longer than a new card's own wait (`READY_MS` in Career.tsx). A tap
+        // inside it is ignored, and every card then sat out the eight seconds
+        // above: a set of pictures that takes minutes took an hour.
+        await page.waitForTimeout(520);
       }
 
       const take = join(TAKES, `${run.locale}-${tag}-${attempt}`);
@@ -735,6 +727,9 @@ for (const run of RUNS) {
         continue;
       }
 
+      // Past the last card's result, to the summary.
+      // One he chose to end is there already.
+      await page.locator('[data-finish]').click({ timeout: 4000 }).catch(() => {});
       await page.waitForTimeout(1400);
       {
         const clubs = await page.evaluate(() => window.__fcState?.seasons?.map((s) => ({ club: s.clubId, won: (s.trophies?.length ?? 0) + (s.awards?.length ?? 0), rating: s.rating ?? 0 })) ?? []);

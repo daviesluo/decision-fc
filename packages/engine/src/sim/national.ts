@@ -28,6 +28,14 @@ export interface NationalContext {
   /** Suspended players are not selected. */
   suspended: boolean;
   /**
+   * Nor is a man who has not played since last summer, unless he has just told
+   * a card that he is going. Three real careers won a tournament in a season
+   * they spent on the treatment table.
+   */
+  playedForHisClub: boolean;
+  /** Weeks he was out this season. A country cannot pick him for those either. */
+  injuryWeeks?: number;
+  /**
    * The club-versus-country card, resolved.
    *
    * Both of these existed as effects, were listed as consequences on the card,
@@ -67,6 +75,7 @@ export function simulateNationalTeam(rng: Rng, context: NationalContext): Nation
   const empty: NationalResult = { calledUp: false, stats: null, trophies: [], playedTournament: false };
 
   if (context.suspended || player.age < 17 || context.skipCallUp) return empty;
+  if (!context.playedForHisClub && !context.forceCallUp) return empty;
 
   const threshold = callUpThreshold(country, league.strength);
   // A forced call-up is the card's whole promise: he went. The roll is skipped,
@@ -75,7 +84,8 @@ export function simulateNationalTeam(rng: Rng, context: NationalContext): Nation
   if (!context.forceCallUp && player.overall + gaussian(rng, 0, 1.5) < threshold) return empty;
 
   const tournament = tournamentThisYear(context.year);
-  const caps = tournament ? Math.round(6 + rng() * 6) : Math.round(3 + rng() * 5);
+  const matches = tournament ? Math.round(6 + rng() * 6) : Math.round(3 + rng() * 5);
+  const caps = Math.max(1, Math.round(matches * clamp(1 - (context.injuryWeeks ?? 0) / 48, 0, 1)));
   const group = positionGroup(player.position);
 
   // Keepers do not score for their country — the "else" bucket used to lump

@@ -10,7 +10,7 @@
  *
  * 1080×1920 — a portrait story frame, which is where these get posted.
  */
-
+import { contrastText } from './contrast';
 
 const W = 1080;
 const H = 1920;
@@ -19,6 +19,8 @@ export interface ShareCardData {
   endingTitle: string;
   /** Already-localised, e.g. "19 Seasons". */
   seasons: string;
+  /** "Daily challenge 2026-12-22", when it was one. */
+  daily: string | null;
   lastName: string;
   shirtNumber: number;
   position: string;
@@ -31,12 +33,14 @@ export interface ShareCardData {
   totalsLabels: { apps: string; goals: string; assists: string; trophies: string };
   boards: { label: string; value: string; percentile: string }[];
   /** Trophy/award artwork, most prestigious first, with how many were won. */
-  art: { src: string; count: number }[];
+  /** `src` is null for the one honour the game draws itself. */
+  art: { src: string | null; count: number }[];
   /** The international record, when there is one. */
-  national: { flag: string; name: string; caps: number; goals: number } | null;
+  national: { flag: string; name: string; caps: number; goals: number; assists: number | null } | null;
   rows: {
     age: number;
     club: string;
+    onLoan: boolean;
     crestUrl: string | null;
     accent: string;
     overall: number;
@@ -44,6 +48,8 @@ export interface ShareCardData {
     goals: number;
     assists: number;
   }[];
+  /** Headings over those rows. The same columns, in the same order. */
+  rowLabels: { age: string; club: string; overall: string; apps: string; goals: string; assists: string };
   footer: string;
 }
 
@@ -92,7 +98,7 @@ function fitText(
   maxWidth: number,
   size: number,
   weight = 700,
-  family = 'BarlowCond, "Arial Narrow", sans-serif',
+  family = 'BarlowCond, BarlowCondPunct, "Arial Narrow", sans-serif',
 ): void {
   let current = size;
   ctx.font = `${weight} ${current}px ${family}`;
@@ -103,6 +109,36 @@ function fitText(
   ctx.fillText(text, x, y);
 }
 
+/** The Team of the Season medal: `AwardMedal`'s shapes, on its 64-unit square. */
+function drawMedal(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 64, size / 64);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#8a6a12';
+  ctx.fillStyle = '#d4a72c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(20, 6);
+  ctx.lineTo(28, 30);
+  ctx.lineTo(36, 30);
+  ctx.lineTo(44, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f5c542';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(32, 42, 17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#6b4e0a';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.fillText('XI', 32, 48);
+  ctx.restore();
+}
+
 export async function renderShareCard(data: ShareCardData): Promise<Blob | null> {
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -111,7 +147,7 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
   if (!ctx) return null;
 
   const sans = '"Inter", system-ui, sans-serif';
-  const cond = 'BarlowCond, "Arial Narrow", sans-serif';
+  const cond = 'BarlowCond, BarlowCondPunct, "Arial Narrow", sans-serif';
 
   // ---- background ---------------------------------------------------------
   ctx.fillStyle = '#08130d';
@@ -129,11 +165,13 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = 'rgba(255,255,255,0.4)';
   ctx.font = `700 26px ${sans}`;
-  ctx.fillText(`${data.seasons} · ${data.footer}`.toUpperCase(), M, y);
-  y += 62;
+  ctx.fillText([data.daily, data.seasons, data.footer].filter(Boolean).join(' · ').toUpperCase(), M, y);
+  // Clear of the line above it. The title is set from its baseline, so 62px
+  // below a 26px line put the top of a 76px capital against it.
+  y += 82;
   ctx.fillStyle = '#b8ff3c';
   fitText(ctx, data.endingTitle.toUpperCase(), M, y, W - M * 2, 76);
-  y += 44;
+  y += 40;
 
   // ---- identity card ------------------------------------------------------
   const cardH = 190;
@@ -153,7 +191,7 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
   ctx.textAlign = 'center';
   ctx.font = `700 22px ${sans}`;
   ctx.globalAlpha = 0.6;
-  ctx.fillText('OVR', M + 95, y + 74);
+  ctx.fillText(data.rowLabels.overall, M + 95, y + 74);
   ctx.globalAlpha = 1;
   ctx.font = `700 76px ${cond}`;
   ctx.fillText(String(data.peakOverall), M + 95, y + 142);
@@ -176,7 +214,18 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
     ctx.fillStyle = '#ffffff';
     fitText(ctx, identity, textX, y + 116, W - M * 2 - 220, 40);
   }
-  y += cardH + 30;
+  y += cardH + 44;
+
+  // ---- what the columns are -----------------------------------------------
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.textAlign = 'center';
+  fitText(ctx, data.rowLabels.age.toUpperCase(), M + 32, y - 12, 60, 20, 700, sans);
+  fitText(ctx, data.rowLabels.overall.toUpperCase(), W - M - 288, y - 12, 78, 20, 700, sans);
+  fitText(ctx, data.rowLabels.apps.toUpperCase(), W - M - 208, y - 12, 78, 20, 700, sans);
+  fitText(ctx, data.rowLabels.goals.toUpperCase(), W - M - 128, y - 12, 78, 20, 700, sans);
+  fitText(ctx, data.rowLabels.assists.toUpperCase(), W - M - 48, y - 12, 78, 20, 700, sans);
+  ctx.textAlign = 'left';
+  fitText(ctx, data.rowLabels.club.toUpperCase(), M + 74, y - 12, 300, 20, 700, sans);
 
   // ---- career table -------------------------------------------------------
   const crestCache = new Map<string, HTMLImageElement | null>();
@@ -211,7 +260,7 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
     ctx.fillStyle = row.accent;
     roundRect(ctx, M + 6, top + 4, 52, rowH - 12, 8);
     ctx.fill();
-    ctx.fillStyle = contrastInk(row.accent);
+    ctx.fillStyle = contrastText(row.accent);
     ctx.textAlign = 'center';
     ctx.font = `700 24px ${cond}`;
     ctx.fillText(String(row.age), M + 32, mid + 8);
@@ -219,10 +268,18 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
     // Crest + club.
     ctx.textAlign = 'left';
     const crest = row.crestUrl ? crestCache.get(row.crestUrl) : null;
-    if (crest) ctx.drawImage(crest, M + 70, top + 5, rowH - 14, rowH - 14);
+    // The arrow the career table uses. Without it a one-club career showed four
+    // clubs and no reason.
+    const inset = row.onLoan ? 30 : 0;
+    if (row.onLoan) {
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.font = `600 25px ${sans}`;
+      ctx.fillText('↳', M + 70, mid + 9);
+    }
+    if (crest) ctx.drawImage(crest, M + 70 + inset, top + 5, rowH - 14, rowH - 14);
     ctx.fillStyle = 'rgba(255,255,255,0.86)';
     ctx.font = `600 25px ${sans}`;
-    fitText(ctx, row.club, M + 76 + rowH, mid + 8, 330, 25, 600, sans);
+    fitText(ctx, row.club, M + 76 + inset + rowH, mid + 8, 330 - inset, 25, 600, sans);
 
     // Rating chip.
     const rowSkin = ratingColours(row.overall);
@@ -260,6 +317,7 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fillText(String(data.national.caps), W - M - 208, top + 32);
     ctx.fillText(String(data.national.goals), W - M - 128, top + 32);
+    ctx.fillText(data.national.assists === null ? '—' : String(data.national.assists), W - M - 48, top + 32);
     ctx.textAlign = 'left';
   }
 
@@ -288,17 +346,21 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
   y += 176;
 
   // ---- silverware ---------------------------------------------------------
-  const shown = data.art.slice(0, 8);
-  const artImages = (await Promise.all(shown.map((a) => loadImage(a.src)))).map((image, i) => ({
+  // Eleven kinds of honour exist. Eight dropped a Golden Glove off the end of a
+  // goalkeeper's picture; with more of them, each is simply drawn smaller.
+  const shown = data.art.slice(0, 11);
+  const artImages = (await Promise.all(shown.map((a) => (a.src ? loadImage(a.src) : null)))).map((image, i) => ({
     image,
+    medal: shown[i]!.src === null,
     count: shown[i]!.count,
   }));
-  const drawable = artImages.filter((a): a is { image: HTMLImageElement; count: number } => a.image !== null);
+  const drawable = artImages.filter((a) => a.image !== null || a.medal);
   if (drawable.length > 0) {
     const size = Math.min(128, (W - M * 2) / drawable.length - 8);
     const totalW = drawable.length * size + (drawable.length - 1) * 8;
     let x = (W - totalW) / 2;
     for (const { image, count } of drawable) {
+      if (!image) drawMedal(ctx, x, y, size);
       /*
        * Fit, do not stretch. Every trophy was being drawn into a square box
        * whatever shape it actually was, and trophies are taller than they are
@@ -306,10 +368,12 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
        * Scale by the longer side and centre what is left over, which is what a
        * shelf looks like: different objects, same height of space.
        */
-      const ratio = image.naturalWidth > 0 ? image.naturalWidth / image.naturalHeight : 1;
-      const drawH = ratio >= 1 ? size / ratio : size;
-      const drawW = ratio >= 1 ? size : size * ratio;
-      ctx.drawImage(image, x + (size - drawW) / 2, y + (size - drawH), drawW, drawH);
+      if (image) {
+        const ratio = image.naturalWidth > 0 ? image.naturalWidth / image.naturalHeight : 1;
+        const drawH = ratio >= 1 ? size / ratio : size;
+        const drawW = ratio >= 1 ? size : size * ratio;
+        ctx.drawImage(image, x + (size - drawW) / 2, y + (size - drawH), drawW, drawH);
+      }
       if (count > 1) {
         ctx.fillStyle = 'rgba(0,0,0,0.8)';
         roundRect(ctx, x + size - 40, y + size - 30, 44, 30, 15);
@@ -362,12 +426,4 @@ export async function renderShareCard(data: ShareCardData): Promise<Blob | null>
   ctx.fillText('decisionfc.com', W / 2, Math.min(H - 26, y + 34));
 
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
-}
-
-function contrastInk(hex: string): string {
-  const value = hex.replace('#', '');
-  const r = parseInt(value.slice(0, 2), 16);
-  const g = parseInt(value.slice(2, 4), 16);
-  const b = parseInt(value.slice(4, 6), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? '#0b1a12' : '#ffffff';
 }

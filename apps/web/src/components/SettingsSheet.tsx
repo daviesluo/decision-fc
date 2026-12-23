@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LOCALES, type Locale } from '@bg/content';
 import { PRIVACY_URL } from '../lib/assets';
 import { useI18n } from '../lib/i18n';
 import { CURRENCIES, CURRENCY_SYMBOLS, useSettings } from '../lib/settings';
+import { FeedbackSheet } from './FeedbackSheet';
+import { HowToSheet } from './HowToSheet';
 import { Button, SectionLabel, Sheet } from './ui';
 
 /**
@@ -21,7 +23,7 @@ function PrivacyLink() {
     <a
       href={PRIVACY_URL}
       {...(away ? { target: '_blank', rel: 'noreferrer' } : {})}
-      className="mt-4 inline-block text-[12px] font-semibold text-lime-400/80 underline underline-offset-2"
+      className="mt-4 inline-block text-note font-semibold text-lime-400/80 underline underline-offset-2"
     >
       {t('settings.privacy')}
     </a>
@@ -29,7 +31,7 @@ function PrivacyLink() {
 }
 
 /** Which reference sheet is open on top of settings, if any. */
-type Help = 'handbook' | 'about' | 'faq' | null;
+type Help = 'howto' | 'handbook' | 'about' | 'faq' | 'feedback' | null;
 
 /* The handbook and About are titled sections; the FAQ is question/answer.
    Held as id lists so the copy lives entirely in the dictionaries and this
@@ -61,11 +63,27 @@ export function SettingsSheet({
   const { t, locale, setLocale } = useI18n();
   const settings = useSettings();
   const [confirming, setConfirming] = useState(false);
+  /** The second button answers half a second after it appears, not to a double tap. */
+  const [mayQuit, setMayQuit] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const id = window.setTimeout(() => setMayQuit(true), 600);
+    return () => window.clearTimeout(id);
+  }, [confirming]);
   const [help, setHelp] = useState<Help>(null);
 
   return (
     <>
-    <Sheet open={open} onClose={onClose} title={t('settings.title')}>
+    <Sheet
+      open={open}
+      onClose={() => {
+        // Closed on "are you sure?", it asks again next time rather than opening
+        // on the answer.
+        setConfirming(false);
+        onClose();
+      }}
+      title={t('settings.title')}
+    >
       <SectionLabel>{t('settings.currency')}</SectionLabel>
       <div role="radiogroup" aria-label={t('settings.currency')} className="grid grid-cols-4 gap-2">
         {CURRENCIES.map((code) => (
@@ -74,19 +92,19 @@ export function SettingsSheet({
             active={settings.currency === code}
             onClick={() => settings.set('currency', code)}
           >
-            <span className="num text-[17px]">{CURRENCY_SYMBOLS[code]}</span>
-            <span className="mt-0.5 text-[10px] text-white/45">{code}</span>
+            <span className="num text-title">{CURRENCY_SYMBOLS[code]}</span>
+            <span className="mt-0.5 text-micro text-white/55">{code}</span>
           </Choice>
         ))}
       </div>
-      <p className="mt-2 text-[11px] leading-snug text-white/35">{t('settings.currencyHint')}</p>
+      <p className="mt-2 text-note leading-snug text-white/55">{t('settings.currencyHint')}</p>
 
       <div className="mt-5">
         <SectionLabel>{t('settings.language')}</SectionLabel>
         <div role="radiogroup" aria-label={t('settings.language')} className="grid grid-cols-2 gap-2">
           {LOCALES.map((code: Locale) => (
             <Choice key={code} active={locale === code} onClick={() => setLocale(code)}>
-              <span className="text-[14px] font-bold">{code === 'en' ? 'English' : '简体中文'}</span>
+              <span className="text-lead font-bold">{code === 'en' ? 'English' : '简体中文'}</span>
             </Choice>
           ))}
         </div>
@@ -110,16 +128,20 @@ export function SettingsSheet({
       </div>
 
       {/* Guide & info. Three doors to the reference material — a strategy
-          handbook, what the game is, and the practical questions — kept out of
-          the way of the controls above but always one tap from them. The
-          title-screen "How to play" teaches the rules; none of these repeats
-          it. */}
+          handbook, what the game is, and the practical questions — and one to
+          write back, kept out of the way of the controls above but always one
+          tap from them. The title screen has "How to play" on its front, so it
+          is listed here only in the middle of a career. */}
       <div className="mt-5">
         <SectionLabel>{t('settings.help')}</SectionLabel>
         <div className="space-y-2">
+          {onQuit ? (
+            <HelpRow title={t('intro.howto')} hint={t('intro.howtoHint')} onClick={() => setHelp('howto')} />
+          ) : null}
           <HelpRow title={t('settings.handbook')} hint={t('settings.handbookHint')} onClick={() => setHelp('handbook')} />
           <HelpRow title={t('settings.about')} hint={t('settings.aboutHint')} onClick={() => setHelp('about')} />
           <HelpRow title={t('settings.faq')} hint={t('settings.faqHint')} onClick={() => setHelp('faq')} />
+          <HelpRow title={t('settings.feedback')} hint={t('settings.feedbackHint')} onClick={() => setHelp('feedback')} />
         </div>
       </div>
 
@@ -129,12 +151,28 @@ export function SettingsSheet({
         <div className="mt-5 border-t border-white/10 pt-4">
           {confirming ? (
             <>
-              <p className="mb-2 text-[12px] leading-snug text-white/55">{t('settings.quitHint')}</p>
-              <div className="grid grid-cols-2 gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+              <p
+                // The two buttons are taller than the one they replace, and it
+                // is the last thing in the sheet.
+                ref={(el) => el?.nextElementSibling?.scrollIntoView({ block: 'nearest' })}
+                className="mb-2 text-note leading-snug text-white/55"
+              >
+                {t('settings.quitHint')}
+              </p>
+              {/* The way back takes the whole width where the first button was,
+                  so a finger that taps twice keeps the career. */}
+              <div className="space-y-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setConfirming(false);
+                    setMayQuit(false);
+                  }}
+                >
                   {t('settings.quitCancel')}
                 </Button>
-                <Button size="sm" className="bg-loss text-white" onClick={onQuit}>
+                <Button size="sm" variant="danger" disabled={!mayQuit} onClick={onQuit}>
                   {t('settings.quitConfirm')}
                 </Button>
               </div>
@@ -142,7 +180,7 @@ export function SettingsSheet({
           ) : (
             <button
               onClick={() => setConfirming(true)}
-              className="w-full rounded-xl border border-loss/30 bg-loss/[0.08] py-3 text-[13px] font-semibold text-loss"
+              className="w-full rounded-xl border border-loss/30 bg-loss/[0.08] py-3 text-body font-semibold text-loss"
             >
               {t('settings.quit')}
             </button>
@@ -154,7 +192,7 @@ export function SettingsSheet({
     {/* The strategy handbook. Long-form, so it scrolls inside its own sheet —
         the one place in the game where scrolling is the point. */}
     <Sheet open={help === 'handbook'} onClose={() => setHelp(null)} title={t('settings.handbookTitle')}>
-      <p className="mb-4 text-[12.5px] leading-relaxed text-white/50">{t('settings.handbookLede')}</p>
+      <p className="mb-4 text-body leading-relaxed text-white/55">{t('settings.handbookLede')}</p>
       <div className="space-y-3.5">
         {HANDBOOK.map((id) => (
           <Article key={id} title={t(`settings.hb_${id}_title`)} body={t(`settings.hb_${id}`)} />
@@ -168,7 +206,7 @@ export function SettingsSheet({
     </Sheet>
 
     <Sheet open={help === 'about'} onClose={() => setHelp(null)} title={t('settings.aboutTitle')}>
-      <p className="mb-4 text-[12.5px] leading-relaxed text-white/50">{t('settings.aboutLede')}</p>
+      <p className="mb-4 text-body leading-relaxed text-white/55">{t('settings.aboutLede')}</p>
       <div className="space-y-3.5">
         {ABOUT.map((id) => (
           <Article key={id} title={t(`settings.ab_${id}_title`)} body={t(`settings.ab_${id}`)} />
@@ -195,6 +233,9 @@ export function SettingsSheet({
         </Button>
       </div>
     </Sheet>
+
+    <HowToSheet open={help === 'howto'} onClose={() => setHelp(null)} />
+    <FeedbackSheet open={help === 'feedback'} onClose={() => setHelp(null)} />
     </>
   );
 }
@@ -207,10 +248,10 @@ function HelpRow({ title, hint, onClick }: { title: string; hint: string; onClic
       className="flex w-full items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.02] px-3 py-2.5 text-left transition-colors hover:border-white/20 hover:bg-white/[0.05]"
     >
       <span className="min-w-0 flex-1">
-        <span className="display block truncate text-[12px] font-bold uppercase tracking-wide">{title}</span>
-        <span className="block truncate text-[10px] leading-tight text-white/40">{hint}</span>
+        <span className="display block truncate text-note font-bold uppercase tracking-wide">{title}</span>
+        <span className="block truncate text-micro leading-tight text-white/55">{hint}</span>
       </span>
-      <span className="shrink-0 text-[13px] text-white/25">›</span>
+      <span className="shrink-0 text-body text-white/55">›</span>
     </button>
   );
 }
@@ -225,8 +266,8 @@ function HelpRow({ title, hint, onClick }: { title: string; hint: string; onClic
 function Article({ title, body }: { title: string; body: string }) {
   return (
     <section>
-      <h3 className="display text-[12.5px] font-bold uppercase tracking-wide text-lime-400/90">{title}</h3>
-      <p className="mt-1 text-[12.5px] leading-relaxed text-white/60">{body}</p>
+      <h3 className="display text-body font-bold uppercase tracking-wide text-lime-400/90">{title}</h3>
+      <p className="mt-1 text-body leading-relaxed text-white/60">{body}</p>
     </section>
   );
 }
@@ -279,8 +320,8 @@ function Toggle({
       className="flex w-full items-center gap-3 py-2.5 text-left"
     >
       <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-semibold">{label}</div>
-        <div className="mt-0.5 text-[11px] leading-snug text-white/40">{hint}</div>
+        <div className="text-lead font-semibold">{label}</div>
+        <div className="mt-0.5 text-note leading-snug text-white/55">{hint}</div>
       </div>
       <span
         className={`relative h-[26px] w-[46px] shrink-0 rounded-full transition-colors ${

@@ -25,7 +25,7 @@
  * actually win, and it gives them a reason to come back tomorrow rather than a
  * reason to close the tab.
  */
-import type { Pace } from '@bg/engine';
+import type { CareerState, Pace } from '@bg/engine';
 import { KEYS } from './storage';
 
 /**
@@ -72,18 +72,64 @@ export function isDailyRun(seed: string, pace: Pace): boolean {
 
 const STORE = KEYS.daily;
 
-/** Whether today's challenge has already been played on this device. */
-export function playedToday(now = new Date()): boolean {
+/**
+ * What is stored: the last challenge day finished here and the career that
+ * finished it first, as `2026-12-22 eng|ST|pace|…`. Before the first finish
+ * was the one that counts it was the day alone.
+ */
+function readDone(): { day: string; run: string } | null {
   try {
-    return localStorage.getItem(STORE) === challengeDay(now);
+    const raw = localStorage.getItem(STORE);
+    return raw ? { day: raw.slice(0, 10), run: raw.slice(11) } : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function markPlayedToday(now = new Date()): void {
+/** Whether today's challenge has already been finished on this device. */
+export function playedToday(now = new Date()): boolean {
+  return readDone()?.day === challengeDay(now);
+}
+
+/** The player and every choice: what tells two tries at one day apart. */
+function runOf(state: CareerState): string {
+  const { countryId, position, archetype } = state.identity ?? {};
+  return [countryId, position, archetype, state.history.map((entry) => entry.optionId).join(',')].join('|');
+}
+
+/**
+ * Whether a finished career is one the rankings take.
+ *
+ * **Only the first finish of a day's challenge is.** The rolls are the same
+ * every time, so a second try already knows how each gamble ends, and that is
+ * practice, not a result. There are no accounts, so it is the first finish on
+ * this device. A career given up half way does not use the day up.
+ *
+ * It answers the same for the same career however often it is asked, because a
+ * summary that is refreshed sends its career again. A day stored without its
+ * career, from before this rule, gets the benefit of the doubt.
+ */
+export function countsForRanking(state: CareerState): boolean {
+  if (!isDailyRun(state.seed, state.pace)) return true;
+  const done = readDone();
+  const day = state.seed.slice('daily-'.length);
+  if (!done || done.day < day) return true;
+  return done.day === day && (done.run === '' || done.run === runOf(state));
+}
+
+/** Midnight UTC on the player's own clock: when the next one opens for him. */
+export function nextChallengeAt(now = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+}
+
+/**
+ * The day comes from the career, so one finished after midnight marks the day
+ * it was. A later try leaves the first one where it is.
+ */
+export function markDailyDone(state: CareerState): void {
+  if (!isDailyRun(state.seed, state.pace) || !countsForRanking(state)) return;
   try {
-    localStorage.setItem(STORE, challengeDay(now));
+    localStorage.setItem(STORE, `${state.seed.slice('daily-'.length)} ${runOf(state)}`);
   } catch {
     // Private browsing. Worst case the card offers the challenge twice, which
     // is a far smaller problem than a crash.

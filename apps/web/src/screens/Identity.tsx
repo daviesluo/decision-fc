@@ -31,13 +31,14 @@ const PITCH_ROWS: { position: Position; }[][] = [
 const ARCHETYPES: Archetype[] = ['pace', 'technical', 'physical'];
 
 /**
- * What a replay brings with it. Everything except the player type, which is
- * the one thing worth changing between careers — and all of it still editable
- * here, because this is the screen where those choices are made.
+ * What a replay brings with it: all of it, and all of it still editable here,
+ * because this is the screen where those choices are made. The player type was
+ * left out as the one thing worth changing between careers, and what that did
+ * was put a speed player back to technical without saying so.
  */
 export type CarriedIdentity = Pick<
   IdentityInput,
-  'lastName' | 'shirtNumber' | 'foot' | 'countryId' | 'position'
+  'lastName' | 'shirtNumber' | 'foot' | 'countryId' | 'position' | 'archetype'
 >;
 
 export function IdentityScreen({
@@ -54,10 +55,16 @@ export function IdentityScreen({
   const { t, country: countryName, locale } = useI18n();
   const [lastName, setLastName] = useState(initial?.lastName ?? '');
   const [shirtNumber, setShirtNumber] = useState(initial?.shirtNumber ?? 10);
+  /**
+   * The number as it stands in the field, which may be nothing at all for a
+   * moment. Turning an empty field into 1 on every keystroke made 7 impossible
+   * to type: clearing the 10 gave 1, and the 7 after it gave 17.
+   */
+  const [numberText, setNumberText] = useState(String(initial?.shirtNumber ?? 10));
   const [foot, setFoot] = useState<'left' | 'right'>(initial?.foot ?? 'right');
   const [countryId, setCountryId] = useState(initial?.countryId ?? 'eng');
   const [position, setPosition] = useState<Position>(initial?.position ?? 'ST');
-  const [archetype, setArchetype] = useState<Archetype>('technical');
+  const [archetype, setArchetype] = useState<Archetype>(initial?.archetype ?? 'technical');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -85,19 +92,21 @@ export function IdentityScreen({
             <button
               onClick={onBack}
               aria-label={t('identity.back')}
-              className="-ml-1.5 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[26px] leading-none text-white/55 active:bg-white/10"
+              className="hit -ml-1.5 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-hero leading-none text-white/55 active:bg-white/10"
             >
               ‹
             </button>
             <div className="min-w-0 flex-1">
-              <h1 className="display text-[24px] font-bold uppercase leading-none">{t('identity.title')}</h1>
-              <p className="mt-1 text-[12px] leading-snug text-white/50">{t('identity.subtitle')}</p>
+              <h1 className="display text-hero font-bold uppercase leading-none">{t('identity.title')}</h1>
+              <p className="mt-1 text-note leading-snug text-white/55">{t('identity.subtitle')}</p>
             </div>
           </div>
         }
         middle={
           <div
-            className="flex h-full flex-col gap-2 overflow-y-auto"
+            // The extra on each side is for the ring round the field being typed
+            // in, which the edge of this box was cutting off.
+            className="-mx-1 flex h-full flex-col gap-2 overflow-y-auto px-1 short:overflow-visible"
             /*
               `safe center` rather than `center`, and rather than a Tailwind
               class, on purpose.
@@ -123,34 +132,44 @@ export function IdentityScreen({
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <input
                   value={lastName}
-                  /* Stored upper-case, not just drawn upper-case. The field
-                     had `uppercase` as a CSS class, so the shirt and the status
-                     band showed one thing and the save held another. */
-                  onChange={(e) => setLastName(e.target.value.toUpperCase())}
+                  /* Drawn upper-case here and stored upper-case when he
+                     signs. Never rewritten while it is being typed: changing
+                     the value under a Chinese keyboard's composition commits
+                     the half-typed pinyin, and 吴 came out as "WWU吴". */
+                  onChange={(e) => setLastName(e.target.value)}
                   placeholder={t('identity.lastNamePlaceholder')}
+                  aria-label={t('identity.lastNamePlaceholder')}
                   maxLength={14}
-                  className="display h-[40px] w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 text-[16px] font-bold uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-white/25 focus:border-lime-500/50"
+                  className="display h-[40px] w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 font-bold uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-white/40 focus:border-lime-500/50"
                 />
                 <div className="flex gap-1.5">
                   <input
-                    type="number"
+                    type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    data-shirt-number
                     aria-label={t('identity.number')}
-                    min={1}
-                    max={99}
-                    value={shirtNumber}
-                    onChange={(e) => setShirtNumber(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
-                    className="num h-[38px] w-[58px] shrink-0 rounded-xl border border-white/10 bg-white/[0.04] text-center text-[16px] font-bold outline-none focus:border-lime-500/50"
+                    value={numberText}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                      setNumberText(digits);
+                      if (Number(digits) >= 1) setShirtNumber(Number(digits));
+                    }}
+                    // Left empty, or at 0, it goes back to the last number that
+                    // was one, which is the number still on the shirt.
+                    onBlur={() => setNumberText(String(shirtNumber))}
+                    className="num h-[38px] w-[58px] shrink-0 rounded-xl border border-white/10 bg-white/[0.04] text-center font-bold outline-none focus:border-lime-500/50"
                   />
                   {(['left', 'right'] as const).map((option) => (
                     <button
                       key={option}
                       data-foot={option}
+                      aria-pressed={foot === option}
                       onClick={() => setFoot(option)}
-                      className={`h-[38px] flex-1 rounded-xl border text-[12px] font-semibold transition-colors ${
+                      className={`h-[38px] flex-1 rounded-xl border text-note font-semibold transition-colors ${
                         foot === option
                           ? 'border-lime-500 bg-lime-500/[0.14] text-lime-400'
-                          : 'border-white/10 bg-white/[0.03] text-white/50'
+                          : 'border-white/10 bg-white/[0.03] text-white/55'
                       }`}
                     >
                       {t(`identity.${option}`)}
@@ -163,14 +182,14 @@ export function IdentityScreen({
                   className="flex h-[38px] items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="text-[16px] leading-none">
+                    <span className="text-lead leading-none">
                       {selected ? flagLabel(selected.iso, selected.id) : '—'}
                     </span>
-                    <span className="truncate text-[14px] font-semibold">
+                    <span className="truncate text-lead font-semibold">
                       {selected ? countryName(selected.id) : '—'}
                     </span>
                   </span>
-                  <span className="text-white/30">›</span>
+                  <span className="text-white/55">›</span>
                 </button>
               </div>
             </div>
@@ -188,6 +207,7 @@ export function IdentityScreen({
                         <button
                           key={option}
                           data-position={option}
+                          aria-pressed={active}
                           onClick={() => setPosition(option)}
                           className={`flex min-w-[74px] flex-col items-center rounded-lg border px-1 py-1 transition-all duration-150 ${
                             active
@@ -195,12 +215,12 @@ export function IdentityScreen({
                               : 'border-white/10 bg-white/[0.04] text-white/70'
                           }`}
                         >
-                          <span className="display text-[13px] font-bold uppercase leading-none">
+                          <span className="display text-body font-bold uppercase leading-none">
                             {t(`positions.${option}`)}
                           </span>
                           <span
-                            className={`mt-0.5 truncate text-[8.5px] leading-none ${
-                              active ? 'text-turf-950/70' : 'text-white/40'
+                            className={`mt-0.5 truncate text-micro leading-none ${
+                              active ? 'text-turf-950/70' : 'text-white/55'
                             }`}
                           >
                             {t(`positionNames.${option}`)}
@@ -227,8 +247,9 @@ export function IdentityScreen({
                     <button
                       key={option}
                       data-archetype={option}
+                      aria-pressed={active}
                       onClick={() => setArchetype(option)}
-                      className={`display flex-1 rounded-xl border py-2 text-[13.5px] font-bold transition-colors ${
+                      className={`display flex-1 rounded-xl border py-2 text-body font-bold transition-colors ${
                         active
                           ? 'border-lime-500 bg-lime-500 text-turf-950'
                           : 'border-white/10 bg-white/[0.03] text-white/60'
@@ -239,7 +260,7 @@ export function IdentityScreen({
                   );
                 })}
               </div>
-              <div className="mt-1.5 flex flex-col gap-0.5 rounded-xl border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-[11px] leading-snug">
+              <div className="mt-1.5 flex flex-col gap-0.5 rounded-xl border border-white/8 bg-white/[0.02] px-2.5 py-1.5 text-note leading-snug">
                 <span className="text-gain">+ {t(`archetypes.${archetype}.pro`)}</span>
                 <span className="text-loss">− {t(`archetypes.${archetype}.con`)}</span>
               </div>
@@ -247,7 +268,18 @@ export function IdentityScreen({
           </div>
         }
         bottom={
-          <Button onClick={() => onConfirm({ lastName, shirtNumber, foot, countryId, position, archetype })}>
+          <Button
+            onClick={() =>
+              onConfirm({
+                lastName: lastName.trim().toUpperCase(),
+                shirtNumber,
+                foot,
+                countryId,
+                position,
+                archetype,
+              })
+            }
+          >
             {t('identity.confirm')}
           </Button>
         }
@@ -258,7 +290,8 @@ export function IdentityScreen({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('identity.searchCountry')}
-          className="mb-2 h-[42px] w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 text-[14px] outline-none placeholder:text-white/25 focus:border-lime-500/50"
+          aria-label={t('identity.searchCountry')}
+          className="mb-2 h-[42px] w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 outline-none placeholder:text-white/40 focus:border-lime-500/50"
         />
         <div className="grid grid-cols-2 gap-0.5">
           {countries.map((option) => (
@@ -270,11 +303,11 @@ export function IdentityScreen({
                 setPickerOpen(false);
                 setQuery('');
               }}
-              className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13.5px] ${
+              className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-body ${
                 countryId === option.id ? 'bg-lime-500/12 font-bold text-lime-400' : ''
               }`}
             >
-              <span className="shrink-0 text-[15px] leading-none">{flagLabel(option.iso, option.id)}</span>
+              <span className="shrink-0 text-lead leading-none">{flagLabel(option.iso, option.id)}</span>
               <span className="truncate">{countryName(option.id)}</span>
             </button>
           ))}
@@ -323,7 +356,7 @@ function PitchLines() {
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
-    <div className="display shrink-0 pt-0.5 text-[9.5px] font-bold uppercase tracking-[0.18em] text-white/35">
+    <div className="display shrink-0 pt-0.5 text-micro font-bold uppercase tracking-[0.18em] text-white/55">
       {children}
     </div>
   );

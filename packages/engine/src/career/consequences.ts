@@ -11,7 +11,7 @@
  * event gets accurate labels without anyone writing copy for them.
  */
 
-import type { SquadRole } from '../types.js';
+import type { Position, SquadRole } from '../types.js';
 import { roleRank } from '../model/role.js';
 import type { Effect } from './effects.js';
 
@@ -27,8 +27,20 @@ export interface ConsequenceLabel {
 export function describeEffect(
   effect: Effect,
   context: {
+    /** The rung the coming season holds for him as things stand. */
     role: SquadRole;
-    isGoalkeeper: boolean;
+    /**
+     * The rung it holds with this effect applied, from the same function the
+     * season will use. A star cannot be promoted, a debut season is a fringe
+     * season whatever a card says, and long service has already spent the rung
+     * of headroom a good spell buys, so a promise read off the effect alone was
+     * sometimes a promise of nothing.
+     */
+    roleAfter: SquadRole;
+    /** What his rating really moves by, a new position's re-rating included. */
+    abilityChange: number;
+    /** Where a change of position sends him. */
+    newPosition: Position | null;
     /**
      * Is the development curve still adding to him?
      *
@@ -46,60 +58,48 @@ export function describeEffect(
   if (effect.joinClub) out.push({ key: 'effects.transfer' });
   if (effect.suspended) out.push({ key: 'effects.suspended' });
 
-  // A cost that is handed back later reads as one idea — "ability down for
-  // now" — not as two lines of bookkeeping that cancel out.
-  const temporaryLoss =
-    effect.overall !== undefined &&
-    effect.overall < 0 &&
-    effect.deferredOverall !== undefined &&
-    effect.deferredOverall === -effect.overall;
+  if (effect.changePosition && context.newPosition) {
+    out.push({ key: 'effects.new_position', params: { newPosition: context.newPosition } });
+  }
+
+  // A cost that is handed back later reads as one idea — "ability down this
+  // season" — not as two lines of bookkeeping that cancel out.
+  const change = context.abilityChange;
+  const temporaryLoss = change < 0 && effect.deferredOverall !== undefined && effect.deferredOverall === -change;
 
   if (temporaryLoss) {
-    out.push({ key: 'effects.ovr_temp', params: { value: Math.abs(effect.overall!) } });
+    out.push({ key: 'effects.ovr_temp', params: { value: Math.abs(change) } });
   } else {
-    if (effect.overall) {
-      out.push({
-        key: effect.overall > 0 ? 'effects.ovr_up' : 'effects.ovr_down',
-        params: { value: Math.abs(effect.overall) },
-      });
+    if (change !== 0) {
+      out.push({ key: change > 0 ? 'effects.ovr_up' : 'effects.ovr_down', params: { value: Math.abs(change) } });
     }
     if (effect.deferredOverall) {
       out.push({ key: 'effects.ovr_back', params: { value: Math.abs(effect.deferredOverall) } });
     }
   }
   if (effect.temporary) {
-    out.push({ key: 'effects.ovr_temp', params: { value: Math.abs(effect.temporary) } });
-  }
-
-  /*
-   * Attribute deltas are advertised in the only currency the player can see.
-   *
-   * The attribute strip left the header, so "shooting +2" promised a change to
-   * a number that exists nowhere on screen (changed 2026-08-02). Content
-   * now writes these effects as `overall`; if an `attributes` effect ever
-   * returns, its deltas are summed here into one OVR-shaped line rather than
-   * named — the engine still applies them per-attribute underneath.
-   */
-  const attributeSum = Object.values(effect.attributes ?? {}).reduce((n, d) => n + (d ?? 0), 0);
-  if (attributeSum !== 0) {
     out.push({
-      key: attributeSum > 0 ? 'effects.ovr_up' : 'effects.ovr_down',
-      params: { value: Math.max(1, Math.round(Math.abs(attributeSum) / 2)) },
+      // Form, not ability: it moves this season's matches and his rating, and
+      // the ability number on the header never changes with it.
+      key: effect.temporary > 0 ? 'effects.season_form_up' : 'effects.season_form_down',
+      params: { value: Math.abs(effect.temporary) },
     });
   }
 
-  // Playing time in plain words: what you become, not a percentage.
-  if (effect.role) {
-    const change = roleRank(effect.role) - roleRank(context.role);
-    out.push({
-      key: change > 0 ? 'effects.role_up' : change < 0 ? 'effects.role_down' : 'effects.role_same',
-      params: { role: effect.role },
-    });
-  } else if (effect.roleShift) {
-    out.push({ key: effect.roleShift > 0 ? 'effects.minutes_up' : 'effects.minutes_down' });
+  // Playing time in plain words: what you become, not a percentage. Nothing at
+  // all when the rung does not move, because then nothing happens. A ban says
+  // it in one line of its own.
+  const rungs = roleRank(context.roleAfter) - roleRank(context.role);
+  if (rungs !== 0 && !effect.suspended && !effect.joinClub) {
+    if (effect.role) {
+      out.push({
+        key: rungs > 0 ? 'effects.role_up' : 'effects.role_down',
+        params: { role: context.roleAfter },
+      });
+    } else if (effect.roleShift) {
+      out.push({ key: rungs > 0 ? 'effects.minutes_up' : 'effects.minutes_down' });
+    }
   }
-
-  if (effect.changePosition) out.push({ key: 'effects.new_position' });
 
   // Every competition the option touches, named. Collapsing them into one
   // line printed only the first: the "what do you play for this year" card
@@ -185,15 +185,12 @@ export function describeEffect(
   }
   if (effect.growthMultiplier && effect.growthMultiplier !== 1) {
     const better = effect.growthMultiplier > 1;
-    out.push({
-      key: context.improving
-        ? better
-          ? 'effects.growth_up'
-          : 'effects.growth_down'
-        : better
-          ? 'effects.decline_slower'
-          : 'effects.decline_faster',
-    });
+    // Past the peak a multiplier above one softens the decline, and one below it
+    // does nothing: `developPlayer` lets nothing but the curve make a player
+    // worse. So there is no fourth line, and a card that wants to cost an older
+    // player something has to charge him in ability.
+    if (context.improving) out.push({ key: better ? 'effects.growth_up' : 'effects.growth_down' });
+    else if (better) out.push({ key: 'effects.decline_slower' });
   }
   if (effect.injuryRiskMultiplier && effect.injuryRiskMultiplier !== 1) {
     out.push({

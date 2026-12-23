@@ -1,3 +1,4 @@
+import { Fragment, useEffect, useRef } from 'react';
 import {
   CARD_SLOTS,
   clubStanding,
@@ -44,6 +45,8 @@ export function DecisionPanel({
   countryId,
   onChoose,
   reveal = null,
+  ready = true,
+  armedId = null,
 }: {
   /**
    * The career, purely so a club's **current** division can be looked up.
@@ -63,8 +66,12 @@ export function DecisionPanel({
   countryId: string | null;
   onChoose: (optionId: string) => void;
   reveal?: RevealState | null;
+  /** False for the moment a card takes to arrive. Nothing on it answers yet. */
+  ready?: boolean;
+  /** The option that has been tapped once and asks to be tapped again. */
+  armedId?: string | null;
 }) {
-  const { t, clubName, country: countryName } = useI18n();
+  const { t, clubName, countryInline: countryName } = useI18n();
   const { reducedMotion } = useSettings();
   // The engine's own params win — during a loan they name the club he actually
   // plays for. The current club only fills the slot when nothing better exists.
@@ -75,6 +82,21 @@ export function DecisionPanel({
   // The career's own view of the world: divisions move, and an offer card that
   // names the wrong one contradicts the wage and role printed beside it.
   const careerIndex = indexFor(state);
+
+  /*
+   * Answering a card removes the button that was pressed, and the focus fell
+   * back to the page: with a keyboard or a screen reader every card began again
+   * from the top of the screen. It moves to the new card's own question.
+   */
+  const heading = useRef<HTMLHeadingElement>(null);
+  const turn = state.history.length;
+  const answered = useRef(turn);
+  useEffect(() => {
+    if (answered.current === turn) return;
+    answered.current = turn;
+    if (document.querySelector('[data-sheet]')) return;
+    heading.current?.focus({ preventScroll: true });
+  }, [turn]);
 
   return (
     /*
@@ -94,16 +116,16 @@ export function DecisionPanel({
         {/* A drawn mark, not an emoji — see CardIcon. A wall of identical
             headings is the thing it exists to break up. */}
         <CardIcon decision={decision} />
-        <h2 className="display min-w-0 flex-1 text-[21px] font-bold leading-[1.15]">
+        <h2 ref={heading} tabIndex={-1} className="display min-w-0 flex-1 text-title font-bold leading-[1.15] outline-none">
           {t(decision.titleKey, params)}
         </h2>
         {typeof params.month === 'string' ? (
-          <span className="num shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/55">
+          <span className="num shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-micro font-bold text-white/55">
             {params.month}
           </span>
         ) : null}
       </div>
-      <p className="mt-1 text-[12.5px] leading-snug text-white/55">
+      <p className="mt-1 text-body leading-snug text-white/55">
         {t(decision.bodyKey, params)}
       </p>
 
@@ -119,6 +141,8 @@ export function DecisionPanel({
             countryId={countryId}
             onChoose={onChoose}
             mode={reveal === null ? 'idle' : reveal.optionId === option.id ? reveal.phase : 'dimmed'}
+            ready={ready}
+            armed={armedId === option.id}
             revealTone={reveal?.tone ?? 'neutral'}
           />
         ))}
@@ -136,6 +160,8 @@ function OptionRow({
   countryId,
   onChoose,
   mode,
+  ready,
+  armed,
   revealTone,
 }: {
   option: DecisionOption;
@@ -157,9 +183,11 @@ function OptionRow({
   countryId: string | null;
   onChoose: (optionId: string) => void;
   mode: 'idle' | 'roulette' | 'lock' | 'settle' | 'dimmed';
+  ready: boolean;
+  armed: boolean;
   revealTone: 'positive' | 'negative' | 'neutral';
 }) {
-  const { t, money, clubName, country: countryName } = useI18n();
+  const { t, money, clubName, countryInline: countryName } = useI18n();
   const { showOdds } = useSettings();
   const club = option.clubId ? safeClub(index, option.clubId) : null;
   const league = club ? index.leagueOfClub(club.id) : null;
@@ -167,6 +195,8 @@ function OptionRow({
     ...(club ? { club: clubName(club) } : currentClub ? { club: clubName(currentClub) } : {}),
     ...localizeParams(option.params, clubName, t, { clubId: club?.id ?? currentClub?.id ?? null, countryId }, countryName),
   };
+
+  const label = t(armed ? 'decisions.transfer.retire_again' : option.labelKey, params);
 
   // The pill whose tone matches the engine's real outcome is the winner.
   const winnerIndex = mode === 'lock' ? option.outcomes.findIndex((o) => o.tone === revealTone) : -1;
@@ -176,7 +206,7 @@ function OptionRow({
       data-option
       data-option-id={option.id}
       onClick={() => onChoose(option.id)}
-      disabled={mode !== 'idle'}
+      disabled={mode !== 'idle' || !ready}
       className={`card flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-all duration-300 ease-out active:border-lime-500/50 active:bg-white/[0.09] ${
         mode === 'dimmed'
           ? 'opacity-30'
@@ -184,6 +214,8 @@ function OptionRow({
             ? 'border-lime-500/60 bg-lime-500/[0.08] ring-1 ring-lime-500/30'
             : mode === 'roulette' || mode === 'lock'
               ? 'border-white/40 ring-1 ring-white/30'
+              : armed
+                ? 'border-gold/60 bg-gold/[0.08] ring-1 ring-gold/30'
               : // Only an option still waiting to be picked answers the pointer.
                 // Once a choice is made every row is mid-reveal and lighting one
                 // under the cursor would read as "this one is still available".
@@ -193,19 +225,24 @@ function OptionRow({
       {club ? <Crest club={club} size={30} /> : null}
 
       <div className="min-w-0 flex-1">
-        <div className="display text-[14.5px] font-bold leading-tight">
-          {t(option.labelKey, params)}
+        <div className="display text-lead font-bold leading-tight">
+          {label}
+          {/* "Ask to leave" with one club behind it. The crest alone named the
+              club, and a crest is no name to somebody who does not know it. */}
+          {club && option.id.includes(':join:') && !label.includes(clubName(club)) ? (
+            <span className="text-white/60"> · {clubName(club)}</span>
+          ) : null}
         </div>
 
         {club && league ? (
-          <div className="mt-1 flex items-center gap-1.5 text-[10.5px] leading-none text-white/45">
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-note leading-none text-white/55">
             <span className="shrink-0 font-semibold text-white/60">{t(`leagues.${league.id}`)}</span>
             {/* What kind of club this is, in words. The division and the wage
                 do not answer the first question anybody asks about a club they
                 have never heard of: are they any good? Measured inside their
                 own division, so "mid-table" means mid-table of where they
                 actually play. */}
-            <span className="shrink-0 text-white/50">
+            <span className="shrink-0 text-white/55">
               {standingName(club.id, clubStanding(club, league.id, WORLD), t)}
             </span>
             <StrengthBars reputation={club.reputation} />
@@ -223,7 +260,7 @@ function OptionRow({
             and length, which stopped them wrapping to a second line, and reads
             the way the top bar already taught the player to read it. */}
         {club && league ? (
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-[10.5px] leading-none text-white/40">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-note leading-none text-white/55">
             {/* Nothing on this line may lose characters. The style used to be
                 the part allowed to truncate, and a 375px phone read
                 "Counter-a…" — the playtest counted 162 clipped styles in 64
@@ -241,7 +278,7 @@ function OptionRow({
                 a transfer card read identically. */}
             {option.offer || option.promisedRole ? (
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span className="text-white/20">·</span>
+                <span className="text-white/55">·</span>
                 <span className="font-semibold text-white/60">
                   {t(`roles.${option.offer?.promisedRole ?? option.promisedRole}`)}
                 </span>
@@ -269,7 +306,7 @@ function OptionRow({
                 : t('career.contractLength', { years: option.offer.years })}
             </Tag>
             {option.offer.signingBonus > 0 ? (
-              <Tag tone="positive">+{money(option.offer.signingBonus)}</Tag>
+              <Tag tone="positive">{t('career.signingBonus', { amount: money(option.offer.signingBonus) })}</Tag>
             ) : null}
           </div>
         ) : null}
@@ -285,7 +322,7 @@ function OptionRow({
                    row mid-spin and bumped a word onto a new line. Only the
                    background (roulette) and the ring/transform (lock) change now,
                    and none of those affect layout. */
-                className={`flex items-center gap-1.5 rounded-md px-1 text-[11.5px] leading-tight transition-all duration-300 ease-out ${
+                className={`flex items-center gap-1.5 rounded-md px-1 text-note leading-tight transition-all duration-300 ease-out ${
                   mode === 'roulette'
                     ? `roulette-${i % 2}`
                     : mode === 'lock'
@@ -303,7 +340,7 @@ function OptionRow({
               >
                 {outcome.probability !== undefined && showOdds ? (
                   <span
-                    className={`num w-[34px] shrink-0 rounded text-center text-[11px] font-bold ${
+                    className={`num w-[34px] shrink-0 rounded text-center text-note font-bold ${
                       outcome.tone === 'positive'
                         ? 'bg-gain/18 text-gain'
                         : outcome.tone === 'negative'
@@ -320,7 +357,7 @@ function OptionRow({
                         ? 'text-gain'
                         : outcome.tone === 'negative'
                           ? 'text-loss'
-                          : 'text-white/30'
+                          : 'text-white/55'
                     }`}
                   >
                     {outcome.tone === 'positive' ? '↑' : outcome.tone === 'negative' ? '↓' : '→'}
@@ -335,12 +372,15 @@ function OptionRow({
                   {/* What it does, not how it feels — the prose waits for the
                       result card. Card-level params fill any {club} slot. */}
                   {outcome.effects && outcome.effects.length > 0
-                    ? outcome.effects
-                        .map((effect) =>
+                    ? phrases(
+                        outcome.effects.map((effect) =>
                           t(effect.key, {
                             ...effect.params,
                             ...(typeof effect.params?.role === 'string'
                               ? { role: t(`rolesInline.${effect.params.role}`) }
+                              : {}),
+                            ...(typeof effect.params?.newPosition === 'string'
+                              ? { newPosition: t(`positionsInline.${effect.params.newPosition}`) }
                               : {}),
                             // Consequence params carry engine ids, and every id
                             // that reaches the screen has to be looked up. This
@@ -365,8 +405,8 @@ function OptionRow({
                                 }
                               : {}),
                           }),
-                        )
-                        .join(' · ')
+                        ),
+                      )
                     : t(outcome.labelKey, {
                         ...params,
                         ...localizeParams(
@@ -392,7 +432,7 @@ function OptionRow({
                       slower, and nothing said it was because boots you cannot
                       play in also pay you nothing. */}
                   {outcome.whyKey ? (
-                    <span className="block text-[10.5px] leading-tight text-white/35">
+                    <span className="block text-note leading-tight text-white/55">
                       {t(outcome.whyKey, params)}
                     </span>
                   ) : null}
@@ -413,12 +453,34 @@ function OptionRow({
       */}
       <span
         aria-hidden
-        className="num hidden shrink-0 items-center justify-center rounded-md border border-white/12 px-1.5 text-[10.5px] font-bold leading-[17px] text-white/30 kbd:flex"
+        className="num hidden shrink-0 items-center justify-center rounded-md border border-white/12 px-1.5 text-note font-bold leading-[17px] text-white/55 kbd:flex"
       >
         {slot + 1}
       </span>
     </button>
   );
+}
+
+/** Chinese letters are twice as wide as Latin ones. */
+const widthOf = (text: string) => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e7f ? 2 : 1), 0);
+
+/**
+ * What an outcome does, one thing after another, broken between things.
+ *
+ * As one string it broke wherever the line ended: "出场时间比原本 / 多", "You become a
+ * centre- / back". A long English phrase still wraps, because holding it whole
+ * would cost the card a line it does not have.
+ */
+function phrases(list: string[]): React.ReactNode {
+  return list.map((text, i) => (
+    <Fragment key={i}>
+      {i > 0 ? ' ' : null}
+      <span className={widthOf(text) <= 29 ? 'whitespace-nowrap' : undefined}>
+        {text}
+        {i < list.length - 1 ? '\u00a0·' : null}
+      </span>
+    </Fragment>
+  ));
 }
 
 function Tag({ children, tone = 'neutral' }: { children: React.ReactNode; tone?: 'neutral' | 'gold' | 'positive' }) {
@@ -428,7 +490,7 @@ function Tag({ children, tone = 'neutral' }: { children: React.ReactNode; tone?:
     positive: 'bg-gain/15 text-gain',
   }[tone];
   return (
-    <span className={`num shrink-0 rounded px-1.5 py-[2px] text-[11px] font-bold leading-none ${tones}`}>
+    <span className={`num shrink-0 rounded px-1.5 py-[2px] text-note font-bold leading-none ${tones}`}>
       {children}
     </span>
   );
@@ -441,9 +503,11 @@ function Tag({ children, tone = 'neutral' }: { children: React.ReactNode; tone?:
  * made every club in a window look identical (changed 2026-08-02).
  */
 function StrengthBars({ reputation }: { reputation: number }) {
+  const { t } = useI18n();
   const filled = Math.max(1, Math.round(reputation / 20));
   return (
     <span className="inline-flex shrink-0 items-center gap-[2px]">
+      <span className="sr-only">{t('career.strength', { bars: filled })}</span>
       {[0, 1, 2, 3, 4].map((i) => (
         <span key={i} className={`h-[8px] w-[3px] rounded-sm ${i < filled ? 'bg-lime-500' : 'bg-white/15'}`} />
       ))}
