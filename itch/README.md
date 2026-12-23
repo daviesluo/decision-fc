@@ -38,7 +38,7 @@ and these are 2622 tall (found 2026-12-23).
 | **Uploads** | `decision-fc-itch.zip` — then **tick "This file will be played in the browser"** |
 | **Embed options** | Manual size, **420 × 780**. Tick *Mobile friendly* and *Fullscreen button*. |
 | **Genre** | Simulation |
-| **Tags** | `football` `soccer` `sports` `career` `simulation` `text-based` `singleplayer` `mobile` |
+| **Tags** | `football` `soccer` `sports` `career` `text-based` `singleplayer` (itch asks not to repeat the genre or a platform here) |
 | **External links** (Metadata) | `https://decisionfc.com` |
 | **Theme** (Edit theme) | Background `#070a09`, content background `#0d1512`, text `#f4f7f2`, links `#9bee16`; screenshots shown on the page |
 | **Languages** (Metadata) | English, Chinese (Simplified) |
